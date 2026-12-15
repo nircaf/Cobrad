@@ -210,6 +210,35 @@ pub fn minimum_usable_streak() -> Result<usize> {
 /// Sleep staging + segment selection of `process_patients_n1_stage_hep` on the preprocessed
 /// (notch/filter/resample/rename) `raw`, for `stage` in {light_sleep, N1, N2, N3, R, W}.
 pub fn stage_and_select(raw: &Raw, stage: &str, n1_duration_min: u32) -> Result<StagingOutcome> {
+    stage_and_select_owned(raw.clone(), stage, n1_duration_min)
+}
+
+/// Labels as strings (`'N1'`, ..., `'W'`), e.g. for the `preds` of the orchestration adapter.
+pub fn stages_to_strings(s: &[Stage]) -> Vec<String> {
+    s.iter().map(|x| x.as_str().to_string()).collect()
+}
+
+impl CandidateResult {
+    /// `len(s_epochs)` of the pipeline (epochs of the target stage after bridging)
+    pub fn n_stage_epochs(&self) -> usize {
+        self.stage_epochs.len()
+    }
+}
+
+impl StagingOutcome {
+    /// `stage_segments` as float seconds (start_sec, end_sec)
+    pub fn stage_segments_f64(&self) -> Vec<(f64, f64)> {
+        self.stage_segments.iter().map(|&(a, b)| (a as f64, b as f64)).collect()
+    }
+    /// longest streak (epochs) of the chosen electrode
+    pub fn chosen_lon_len(&self) -> Option<usize> {
+        let c = self.chosen.as_ref()?;
+        self.results.iter().find(|r| &r.electrode == c).map(|r| r.longest_len)
+    }
+}
+
+/// Same as [`stage_and_select`] but takes the Raw by value (avoids one full copy). No logging.
+pub fn stage_and_select_owned(raw: Raw, stage: &str, n1_duration_min: u32) -> Result<StagingOutcome> {
     let mut out = StagingOutcome {
         eog_name: None,
         emg_name: None,
@@ -239,7 +268,7 @@ pub fn stage_and_select(raw: &Raw, stage: &str, n1_duration_min: u32) -> Result<
         out.failure = Some(FailureReason::NoEeg);
         return Ok(out);
     }
-    let mut raw = raw.clone();
+    let mut raw = raw;
     let (eog, emg) = resolve_eog_emg(&mut raw);
     out.eog_name = eog.clone();
     out.emg_name = emg.clone();
