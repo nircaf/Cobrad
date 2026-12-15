@@ -384,9 +384,7 @@ pub fn overlap_filter_1d(x: &[f64], plan: &FirPlan) -> Vec<f64> {
         let stop = ((seg_idx + 1) * n_seg).min(n_x);
         let seg = &x_ext[start..stop];
         let mut xf = rfft(seg, n_fft);
-        for (a, b) in xf.iter_mut().zip(plan.h_fft.iter()) {
-            *a *= *b;
-        }
+        crate::yasa::npcomplex::mul_assign(&mut xf, &plan.h_fft); // numpy (FMA) rounding
         let prod = irfft(&xf, n_fft);
         let start_filt = (start as isize - shift as isize).max(0) as usize;
         let stop_filt = ((start as isize - shift as isize + n_fft as isize).min(n_x as isize)).max(0) as usize;
