@@ -28,6 +28,8 @@ pub struct HepResult {
     pub times: Option<Vec<f64>>,
     pub ch_names: Option<Vec<String>>,
     pub rpeaks: Vec<i64>,
+    /// Unique corrected detections before repetitive-RR removal and the 0.4 s min distance.
+    pub n_rpeaks_detected: usize,
     /// 1 x n_times ECG average (volts) as returned by pynapple (`perievent.nanmean(axis=1)`).
     pub ecg_hep: Option<Vec<f64>>,
     /// `perievent.t` (not returned by the Python worker, kept for reference).
@@ -40,6 +42,17 @@ pub struct HepResult {
     /// Number of windows kept by `_valid_hep_window_mask`.
     pub n_kept_windows: usize,
     pub sfreq: f64,
+}
+
+impl HepResult {
+    /// Repetitive-RR log values as (removed, removed_pct, skipped); zeros/false when Python's
+    /// `log_msg` is None.
+    pub fn rpeak_log_values(&self) -> (usize, f64, bool) {
+        match &self.log {
+            Some(l) => (l.removed, l.perc, l.skipped),
+            None => (0, 0.0, false),
+        }
+    }
 }
 
 /// `drop_non_eeg_channels(raw)`
@@ -74,6 +87,8 @@ pub struct FileDataDebug {
 #[derive(Clone, Debug)]
 pub struct FileData {
     pub rpeaks: Vec<i64>,
+    /// Unique corrected XQRS detections before the repetitive-RR / 0.4 s filtering.
+    pub n_detected: usize,
     pub log: Option<RpeakLog>,
 }
 
@@ -90,6 +105,7 @@ pub fn process_file_data(raw: &mut Raw, dbg: Option<&mut FileDataDebug>) -> Resu
     let clean = ecg::clean_ecg_high_fidelity(&fixed, sfreq);
     let mut rdbg = ecg::RobustDebug::default();
     let (rpeaks, log) = ecg::detect_rpeaks_robust(&clean, sfreq, Some(&mut rdbg));
+    let n_detected = rdbg.unique.len();
     raw.data[ecg_idx] = clean.iter().map(|v| v / 1e6).collect();
     if let Some(d) = dbg {
         d.ecg_uv = ecg_uv;
@@ -103,7 +119,7 @@ pub fn process_file_data(raw: &mut Raw, dbg: Option<&mut FileDataDebug>) -> Resu
     if rpeaks.len() < 2 {
         return Ok(None);
     }
-    Ok(Some(FileData { rpeaks, log }))
+    Ok(Some(FileData { rpeaks, n_detected, log }))
 }
 
 /// Per-channel flip diagnostics of the last run.
@@ -190,6 +206,7 @@ pub fn process_patient_detailed(
         times: out.hep.times,
         ch_names: out.hep.ch_names,
         rpeaks: fd.rpeaks,
+        n_rpeaks_detected: fd.n_detected,
         ecg_hep: out.ecg.mean,
         ecg_times: out.ecg.times,
         ecg_ch_names: out.ecg.ch_names,
