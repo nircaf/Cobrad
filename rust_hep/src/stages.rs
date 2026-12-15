@@ -52,8 +52,29 @@ pub struct HepOut {
 }
 
 pub fn stage(raw: Raw, stage: &str, n1_duration_min: u32) -> Result<Staging> {
-    let _ = (raw, stage, n1_duration_min);
-    bail!("YASA staging not wired yet")
+    let mut o = crate::yasa::stage_and_select_owned(raw, stage, n1_duration_min)?;
+    let results = o
+        .results
+        .iter()
+        .map(|r| Candidate {
+            electrode: r.electrode.clone(),
+            n_stage_epochs: r.n_stage_epochs(),
+            lon_start: r.longest_start,
+            lon_len: r.longest_len,
+            error: r.error.clone(),
+        })
+        .collect();
+    let selected = match (o.chosen.clone(), o.raw_staged.take()) {
+        (Some(e), Some(raw_staged)) => Some(StagingOk {
+            electrode: e,
+            lon_len: o.chosen_lon_len().unwrap_or(0),
+            segments: o.stage_segments_f64(),
+            preds: o.predicted_stages.as_ref().map(|p| crate::yasa::stages_to_strings(p)).unwrap_or_default(),
+            raw_staged,
+        }),
+        _ => None,
+    };
+    Ok(Staging { candidates: o.candidates.clone(), results, eog_name: o.eog_name.clone(), emg_name: o.emg_name.clone(), selected })
 }
 
 pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
@@ -62,6 +83,27 @@ pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
 }
 
 pub fn hep(raw: Raw, patient_id: &str) -> Result<Option<HepOut>> {
-    let _ = (raw, patient_id);
-    bail!("HEP not wired yet")
+    let r = match crate::hep::process_patient_detailed(raw, patient_id, None, None) {
+        Ok(Some(r)) => r,
+        Ok(None) => return Ok(None),
+        Err(e) => bail!("{e}"),
+    };
+    let (removed, pct, skipped) = r.rpeak_log_values();
+    Ok(Some(HepOut {
+        sfreq: r.sfreq,
+        times: r.times.unwrap_or_default(),
+        ch_names: r.ch_names.unwrap_or_default(),
+        hep: r.hep_data.unwrap_or_default(),
+        flipped: r.flipped_channels,
+        ecg_ch_names: vec![r.ecg_ch_names.as_ref().and_then(|v| v.first().cloned()).unwrap_or_else(|| "ECG".into())],
+        ecg_times: r.ecg_times.unwrap_or_default(),
+        ecg_hep: r.ecg_hep.map(|v| vec![v]).unwrap_or_default(),
+        rpeaks: r.rpeaks,
+        rpeaks_detected: r.n_rpeaks_detected as i64,
+        rpeaks_removed: removed as i64,
+        rpeaks_removed_pct: pct,
+        rpeak_log_skipped: skipped,
+        n_windows_total: r.n_total_windows as i64,
+        n_windows_kept: r.n_kept_windows as i64,
+    }))
 }
