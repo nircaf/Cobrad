@@ -1,0 +1,34 @@
+[package]
+name = "cobrad_hep"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the Cobrad EDF cleaning + sleep-stage HEP pipeline (HEP_parquet_generation.py, edf_cleaning.py, 6_hep_group_comparison.py)"
+
+[[bin]]
+name = "cobrad-hep"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+arrow = { version = "55", default-features = false }
+parquet = { version = "55", default-features = false, features = ["arrow", "snap", "zstd"] }
+rustfft = "6"
+realfft = "3"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+chrono = "0.4"
+memmap2 = "0.9"
+nalgebra = "0.33"
+once_cell = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+
+[profile.dev]
+opt-level = 2
