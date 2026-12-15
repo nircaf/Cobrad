@@ -10,10 +10,6 @@ fn to_dm(a: &Mat) -> DMatrix<f64> {
     DMatrix::from_fn(m, n, |i, j| a[i][j])
 }
 
-fn from_dm(d: &DMatrix<f64>) -> Mat {
-    (0..d.nrows()).map(|i| (0..d.ncols()).map(|j| d[(i, j)]).collect()).collect()
-}
-
 /// `scipy.linalg.pinv(a)` (atol=0, rtol=max(M, N) * eps; singular values > rtol * s_max kept).
 pub fn pinv(a: &Mat) -> Mat {
     let d = to_dm(a);

@@ -99,6 +99,13 @@ fn noisy_cmp(py: &Value, rs: &clean::noisy::NoisyResult) -> Value {
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "--np-exp-test" {
+        // rows: [x, np.exp(x)] -> number of mismatches of blas::np_exp
+        let rows = cobrad_hep::npy::read_2d(Path::new(&args[2]))?;
+        let bad = rows[0].iter().zip(&rows[1]).filter(|(x, y)| cobrad_hep::clean::blas::np_exp(**x).to_bits() != y.to_bits()).count();
+        println!("np_exp mismatches: {bad} / {}", rows[0].len());
+        return Ok(());
+    }
     let dump = Path::new(&args[1]);
     let mut seed = 0u32;
     let mut out_json: Option<String> = None;
@@ -290,7 +297,7 @@ fn main() -> anyhow::Result<()> {
                 "bad_epochs_py": pbe.iter().filter(|b| **b).count(),
                 "bad_epochs_rs": rep.ar.bad_epochs.iter().filter(|b| **b).count(),
                 "bad_epochs_n_differing": n_diff_epochs,
-                "bo_traces_identical": bo_same, "bo_max_rel_diff": bo_max_rel, "bo_first_diff_index": bo_first_diff,
+                "exact_lapack_backend": cobrad_hep::clean::blas::exact().is_some(), "bo_traces_identical": bo_same, "bo_max_rel_diff": bo_max_rel, "bo_first_diff_index": bo_first_diff,
             }),
         );
     }
@@ -323,3 +330,4 @@ fn main() -> anyhow::Result<()> {
     println!("{s}");
     Ok(())
 }
+

@@ -2,6 +2,7 @@
 //! `get_reject_log(epochs).bad_epochs` for an all-EEG epochs object (MNE < 1.14 code paths:
 //! autoreject's own `_interpolate_bads_eeg`, spherical splines without origin shift).
 
+use super::blas;
 use super::interp::make_interpolation_matrix;
 use super::linalg::{cholesky_lower, solve_lower, solve_lower_t, Mat};
 use super::np::{argmin, linspace_noend, np_median, np_sum, ptp, searchsorted_right};
@@ -22,6 +23,8 @@ pub struct ArReport {
     pub bad_epochs: Vec<bool>,
     /// per channel: sequence of (x, f(x)) evaluated by bayes_opt (initial points twice, as Python)
     pub bo_evals: Vec<Vec<(f64, f64)>>,
+    /// per channel: the sorted candidate thresholds (`all_x` of bayes_opt)
+    pub bo_all_x: Vec<Vec<f64>>,
 }
 
 // ----------------------------------------------------------------------------- scipy.special.ndtr
@@ -106,25 +109,51 @@ pub fn ndtr(a: f64) -> f64 {
     }
 }
 fn norm_pdf(x: f64) -> f64 {
-    (-(x * x) / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()
+    // scipy `_norm_pdf`: np.exp(-x**2 / 2.0) / sqrt(2 pi)
+    blas::np_exp(-(x * x) / 2.0) / (2.0 * std::f64::consts::PI).sqrt()
 }
 
 // ----------------------------------------------------------------------------- bayes_opt
 
 struct Gp {
     x: Vec<f64>,
+    /// pure-Rust factor (row-major rows)
     l: Mat,
+    /// column-major factor from the exact LAPACK backend
+    lc: Option<Vec<f64>>,
     alpha: Vec<f64>,
+}
+
+/// `np.exp(-0.5 * (a - b) ** 2)` (numpy's SIMD exp, see `blas::np_exp`)
+fn kernel(a: f64, b: f64) -> f64 {
+    let d = a - b;
+    blas::np_exp(-0.5 * (d * d))
 }
 
 impl Gp {
     fn fit(x: &[f64], y: &[f64]) -> Result<Gp> {
         let n = x.len();
+        if let Some(lp) = blas::exact() {
+            // column-major K (symmetric)
+            let mut k = vec![0.0; n * n];
+            for j in 0..n {
+                for i in 0..n {
+                    k[i + j * n] = kernel(x[i], x[j]);
+                }
+                k[j + j * n] += 1e-10;
+            }
+            let info = lp.potrf_lower(n, &mut k);
+            if info > 0 {
+                bail!("LinAlgError: {info}-th leading minor of the array is not positive definite (autoreject bayes_opt GP)");
+            }
+            let mut alpha = y.to_vec();
+            lp.potrs_lower(n, &k, &mut alpha);
+            return Ok(Gp { x: x.to_vec(), l: vec![], lc: Some(k), alpha });
+        }
         let mut k = vec![vec![0.0; n]; n];
         for i in 0..n {
             for j in 0..n {
-                let d = x[i] - x[j];
-                k[i][j] = (-0.5 * (d * d)).exp();
+                k[i][j] = kernel(x[i], x[j]);
             }
             k[i][i] += 1e-10;
         }
@@ -133,33 +162,37 @@ impl Gp {
             None => bail!("LinAlgError: leading minor not positive definite (autoreject bayes_opt GP)"),
         };
         let alpha = solve_lower_t(&l, &solve_lower(&l, y));
-        Ok(Gp { x: x.to_vec(), l, alpha })
+        Ok(Gp { x: x.to_vec(), l, lc: None, alpha })
     }
     fn predict(&self, xs: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let n = self.x.len();
-        let mut mean = Vec::with_capacity(xs.len());
-        let mut std = Vec::with_capacity(xs.len());
-        for &v in xs {
-            let kt: Vec<f64> = self
-                .x
-                .iter()
-                .map(|&xt| {
-                    let d = v - xt;
-                    (-0.5 * (d * d)).exp()
-                })
-                .collect();
-            let mut m = 0.0;
-            for i in 0..n {
-                m += kt[i] * self.alpha[i];
+        let m = xs.len();
+        // K_trans (m x n, C order) == K_trans.T (n x m, Fortran order) in memory
+        let mut kt = vec![0.0; m * n];
+        for (r, &v) in xs.iter().enumerate() {
+            for (c, &xt) in self.x.iter().enumerate() {
+                kt[r * n + c] = kernel(v, xt);
             }
-            mean.push(m);
-            let vv = solve_lower(&self.l, &kt);
+        }
+        let var_of = |sumsq: f64| (1.0 - sumsq).max(0.0).sqrt();
+        if let (Some(lp), Some(lc)) = (blas::exact(), self.lc.as_ref()) {
+            let mean = lp.gemv_rowmajor(m, n, &kt, &self.alpha);
+            let mut v = kt;
+            lp.trtrs_lower(n, m, lc, &mut v);
+            let std = (0..m).map(|j| var_of(blas::einsum_colsumsq(&v[j * n..(j + 1) * n]))).collect();
+            return (mean, std);
+        }
+        let mut mean = Vec::with_capacity(m);
+        let mut std = Vec::with_capacity(m);
+        for r in 0..m {
+            let row = &kt[r * n..(r + 1) * n];
             let mut s = 0.0;
             for i in 0..n {
-                s += vv[i] * vv[i];
+                s += row[i] * self.alpha[i];
             }
-            let var = (1.0 - s).max(0.0);
-            std.push(var.sqrt());
+            mean.push(s);
+            let vv = solve_lower(&self.l, row);
+            std.push(var_of(blas::einsum_colsumsq(&vv)));
         }
         (mean, std)
     }
@@ -360,7 +393,12 @@ fn thresh_cv_loss(data: &[&[f64]], splits: &[(Vec<usize>, Vec<usize>)], threshes
 }
 
 /// `_compute_thresh(this_data, method='bayesian_optimization', cv=StratifiedShuffleSplit(...))`
-fn compute_thresh(data: &[&[f64]], splits: &[(Vec<usize>, Vec<usize>)], evals: &mut Vec<(f64, f64)>) -> Result<f64> {
+fn compute_thresh(
+    data: &[&[f64]],
+    splits: &[(Vec<usize>, Vec<usize>)],
+    evals: &mut Vec<(f64, f64)>,
+    all_out: &mut Vec<f64>,
+) -> Result<f64> {
     let mut all: Vec<f64> = data.iter().map(|r| ptp(r)).collect();
     all.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let losses = thresh_cv_loss(data, splits, &all);
@@ -371,8 +409,11 @@ fn compute_thresh(data: &[&[f64]], splits: &[(Vec<usize>, Vec<usize>)], evals: &
     idx.dedup();
     let initial: Vec<f64> = idx.iter().map(|&i| all[i]).collect();
     let f = |th: f64| losses[searchsorted_right(&all, th) - 1];
-    bayes_opt(&f, &initial, &all, 10, evals)
+    let r = bayes_opt(&f, &initial, &all, 10, evals);
+    *all_out = all;
+    r
 }
+
 
 // ----------------------------------------------------------------------------- local reject
 
@@ -542,21 +583,24 @@ pub fn autoreject_bad_epochs(data: &[Vec<f64>], names: &[String], pos: &[[f64; 3
         })
         .collect();
     let splits = stratified_shuffle_split(n_ep, 42)?;
-    let th_res: Vec<Result<(f64, Vec<(f64, f64)>)>> = (0..n_ch)
+    #[allow(clippy::type_complexity)]
+    let th_res: Vec<Result<(f64, Vec<(f64, f64)>, Vec<f64>)>> = (0..n_ch)
         .into_par_iter()
         .map(|c| {
             let rows: Vec<&[f64]> = x.iter().map(|ep| ep[c].as_slice()).chain(x_aug.iter().map(|ep| ep[c].as_slice())).collect();
-            let mut ev = vec![];
-            let th = compute_thresh(&rows, &splits, &mut ev)?;
-            Ok((th, ev))
+            let (mut ev, mut all) = (vec![], vec![]);
+            let th = compute_thresh(&rows, &splits, &mut ev, &mut all)?;
+            Ok((th, ev, all))
         })
         .collect();
     let mut threshes = vec![];
     report.bo_evals.clear();
+    report.bo_all_x.clear();
     for r in th_res {
-        let (t, ev) = r?;
+        let (t, ev, all) = r?;
         threshes.push(t);
         report.bo_evals.push(ev);
+        report.bo_all_x.push(all);
     }
     drop(x_aug);
 
@@ -643,6 +687,7 @@ pub fn autoreject_bad_epochs(data: &[Vec<f64>], names: &[String], pos: &[[f64; 3
         loss,
         bad_epochs: bad_epochs.clone(),
         bo_evals: std::mem::take(&mut report.bo_evals),
+        bo_all_x: std::mem::take(&mut report.bo_all_x),
     };
     Ok(bad_epochs)
 }

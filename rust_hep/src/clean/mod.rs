@@ -8,6 +8,7 @@
 //! and numpy's legacy MT19937 RandomState.
 
 pub mod autoreject;
+pub mod blas;
 pub mod interp;
 pub mod linalg;
 pub mod linenoise;
@@ -168,7 +169,7 @@ fn interpolate_nans(sig: &mut [Vec<f64>]) {
 pub fn clean_mne_raw_with(mut raw: Raw, filename: &str, opts: &CleanOptions, rep: &mut CleanReport) -> Result<Option<Raw>> {
     use std::time::Instant;
     let t0 = Instant::now();
-    let mut tick = |rep: &mut CleanReport, name: &str, t: &mut Instant| {
+    let tick = |rep: &mut CleanReport, name: &str, t: &mut Instant| {
         rep.timings.push((name.to_string(), t.elapsed().as_secs_f64()));
         *t = Instant::now();
     };
