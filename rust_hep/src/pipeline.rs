@@ -371,7 +371,9 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
     let stage = cfg.stage.as_str();
     let fp = Some(file);
     ctx.ls("Stage 4/6: reading EDF and preparing channels for staging.", Some(pid), fp, "INFO");
+    let tp = Instant::now();
     let raw = load_and_preprocess(file)?;
+    ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: read+preprocess {:.2}s", tp.elapsed().as_secs_f64()));
 
     if !raw.ch_names.iter().any(|c| {
         let l = c.to_lowercase();
@@ -389,7 +391,9 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
     ctx.ls(&format!("Detected ECG plus {n_eeg} candidate EEG channel(s) for YASA staging."), Some(pid), fp, "INFO");
     ctx.ls("Stage 5/6: running YASA sleep staging and searching for a valid segment.", Some(pid), fp, "INFO");
 
+    let tp = Instant::now();
     let st = stages::stage(raw, stage, cfg.n1_duration_min)?;
+    ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: yasa staging {:.2}s", tp.elapsed().as_secs_f64()));
     ctx.log.debug(&format!("[{stage}] EOG channel: {}", st.eog_name.clone().unwrap_or("None".into())));
     ctx.log.debug(&format!("[{stage}] EMG channel: {}", st.emg_name.clone().unwrap_or("None".into())));
     for c in &st.candidates {
@@ -478,7 +482,9 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
             fp,
             "INFO",
         );
+        let tp = Instant::now();
         let cleaned = stages::clean(seg, &file.to_string_lossy())?;
+        ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: clean_mne_raw {:.2}s", tp.elapsed().as_secs_f64()));
         match &cleaned {
             Some(c) => {
                 let cd = c.last_time();
