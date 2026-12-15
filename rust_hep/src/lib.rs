@@ -1,5 +1,6 @@
 //! Rust port of the Cobrad EDF cleaning + sleep-stage HEP pipeline.
 pub mod channels;
+pub mod clean;
 pub mod dashboard;
 pub mod discovery;
 pub mod dsp;

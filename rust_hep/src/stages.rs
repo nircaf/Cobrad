@@ -78,8 +78,7 @@ pub fn stage(raw: Raw, stage: &str, n1_duration_min: u32) -> Result<Staging> {
 }
 
 pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
-    let _ = (raw, filename);
-    bail!("clean_mne_raw not wired yet")
+    crate::clean::clean_mne_raw(raw, filename)
 }
 
 pub fn hep(raw: Raw, patient_id: &str) -> Result<Option<HepOut>> {
