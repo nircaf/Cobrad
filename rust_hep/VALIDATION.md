@@ -1,0 +1,80 @@
+# Validation: Rust vs Python
+
+These tests compare the Rust pipeline with the original Python pipeline:
+`HEP_parquet_generation.py`, then `edf_cleaning.clean_mne_raw`, then
+`6_hep_group_comparison._process_patient_worker`.
+
+Python reference environment: mne 1.13.2, yasa 0.6.5 (with yasa 0.7 `find_stage_epochs` breaks), pyprep 0.9.0,
+autoreject 0.5.2, wfdb 6.3.0, neurokit2 0.3.0, pynapple 0.8.5, scipy 1.18.1, numpy 2.5.3.
+Machine: 4 vCPU (AVX-512).
+
+## End-to-end (EDF in, cleaned segment and HEP out)
+
+`validation/e2e_compare.sh` runs `cobrad-hep run` and compares its output with
+`run_python_reference.py` dumps. It checks the cleaned segments against the Python pickles, and the HEP, ECG-HEP and
+R-peaks against the worker outputs.
+
+| Recording | Stage | Segment (channels × samples) | Segment max rel. diff | HEP / ECG-HEP max rel. diff | Discrete outputs* | Python | Rust | Speed-up |
+|---|---|---|---|---|---|---|---|---|
+| SYN-001 (12 EEG, 512 Hz, 2 h) | light_sleep | 17 × 230403 | 1.6e-15 | 4.8e-15 / 4.4e-15 | identical | 19.7 s | 5.3 s | 3.7× |
+| SYN-001 | W | 17 × 307203 | 2.0e-15 | 1.7e-15 / 1.4e-15 | identical | 19.2 s | 6.1 s | 3.2× |
+| SYN2-001 (19 EEG, 2.5 h) | W | 24 × 307203 | 1.4e-15 | 2.2e-15 / 1.3e-15 | identical | 47.7 s | 13.6 s | 3.5× |
+| SYN2-001 | N3 | no N3 found; tracker `no_segments` in both | – | – | identical | 30.3 s | 6.8 s | 4.4× |
+| MULTI-001 (19 EEG, 500 Hz, 60 Hz line) + MULTI-002 (12 EEG, 256 Hz) | light_sleep | 24 × 230403, 17 × 245763 | 2.3e-15 | 3.5e-15 / 3.3e-15 | identical | 45.4 s | 18.1 s | 2.5× |
+
+\* Discrete outputs are the line frequency, the channel renames and types, the staging candidates and the per-electrode
+longest streaks, the chosen electrode, the stage counts and the segment start and end. For cleaning they are the
+bad channels from each detector, the PREP outcome, the AutoReject thresholds and bad epochs, and the output channel
+order and types. For HEP they are the R-peaks, the RR-cleaning log, the kept windows and the flipped channels.
+The `run_status.json` reasons are compared too.
+
+The INFO log lines that describe decisions (electrodes, streaks, stage counts, segment times, snip percentage,
+patient summaries) are identical to Python's log, line for line.
+
+`--jobs 2` gives the same outputs; MULTI drops to 16.9 s.
+
+## Per-stage checks (by each porting step; tools in `src/bin/*_check.rs`)
+
+* **Preprocessing** (EDF read, line-frequency detection, notch, band-pass, resample to 256 Hz, rename): bit-identical to MNE.
+  This holds because the FFT is a port of pocketfft (scipy's FFT library) that gives the same bits, and the
+  complex multiplies round like numpy's FMA-based ones.
+* **YASA** (4 runs: light_sleep, W ×2, N3): `prep_for_yasa` output bit-identical; all 116 float32 features identical;
+  probabilities and labels identical; the electrode, streak and segment choice is identical.
+* **clean_mne_raw** (5 synthetic inputs with 12 and 19 EEG channels, flat, noisy and swapped channels): every
+  NoisyChannels bad set, every RANSAC decision (seeded), every PREP outcome and every AutoReject consensus,
+  `n_interpolate` and bad epoch is identical. The output differs by at most 2.6e-12 relative.
+* **HEP** (the reference patient plus 24 edge cases: inverted ECG, edge R-peaks, short or flat or noisy ECG,
+  sampling rates of 200, 250 and 500 Hz, other montages): R-peaks, keep masks, flipped channels, the log and the
+  None-vs-result outcome are all identical. The waveforms differ by at most 9e-14 relative.
+
+## What cannot be bit-identical, and why
+
+1. **Floating-point rounding (~1e-15 relative).** Some operations in numpy, BLAS and LAPACK do their arithmetic in a
+   different order than the Rust code: matrix products, pseudo-inverses, `lfilter_zi`'s LU solve, and the
+   least-squares fit in savgol. That leaves differences of about 1 ulp, which never changed a decision in these tests.
+2. **RANSAC (PyPREP).** `edf_cleaning` creates `NoisyChannels` without a seed, so Python's own result depends on the
+   OS-seeded global RNG and can change between Python runs. Rust uses an exact copy of numpy's legacy MT19937 with
+   seed 0, so it matches Python whenever Python is seeded the same way. On these inputs the final bad set was the same
+   for every seed tried.
+3. **AutoReject's Bayesian optimisation.** The Gaussian-process kernel matrix is nearly singular (condition number
+   about 4e11), so the proposed thresholds depend on LAPACK's exact rounding. This also differs between machines
+   running Python. The chosen thresholds agreed to about 1e-12 and the bad epochs were identical on every input,
+   but that is not guaranteed for every recording. Setting `COBRAD_SCIPY_OPENBLAS` / `COBRAD_NUMPY_OPENBLAS` to
+   the OpenBLAS libraries that ship with scipy and numpy makes Rust call the same LAPACK routines.
+4. **CPU-dependent numpy kernels.** numpy's `exp` (SVML), its dot product (the OpenBLAS AVX-512 kernel) and its FMA
+   use depend on the CPU. The Rust code reproduces the AVX-512, FMA-enabled behaviour. On older CPUs, Python itself
+   would differ from these results at the ulp level.
+5. **Output container.** The cleaned segments are written as Parquet (one float64 column per channel, plus
+   key-value metadata for sfreq, types and source) instead of pickled `mne.io.Raw` objects.
+   `validation/pickle_to_segment_parquet.py` converts existing pickles, so Rust can resume from or re-run HEP on
+   segments that Python produced.
+
+## Reproduce
+
+```bash
+python validation/make_synthetic_edf.py data/EDF_Format/SYN/SYN-001.edf
+python validation/run_python_reference.py --edf-root data/EDF_Format/SYN --stage light_sleep \
+       --workdir pyref --dump pyref/py_dump
+cargo build --release
+validation/e2e_compare.sh target/release/cobrad-hep /tmp/rust_out data/EDF_Format/SYN:light_sleep:pyref
+```

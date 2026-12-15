@@ -66,4 +66,19 @@ segments are reduced to the longest one.
 * `run_python_reference.py` runs the original Python pipeline with probes and saves every intermediate result as `.npy`.
 * `src/bin/*check.rs` compare each Rust stage with those dumps.
 
-See `VALIDATION.md` for the measured differences and timings.
+See `VALIDATION.md` for the full results. In summary, on every test recording and stage the discrete
+decisions and the log lines are identical to Python. The cleaned segments and HEP waveforms differ by at most 5e-15
+relative, and the full pipeline runs 2.5 to 4.4 times faster than Python.
+
+Reading segment metadata from Python: `pyarrow.parquet.read_metadata(path).metadata` gives `cobrad.sfreq`,
+`cobrad.ch_types`, `cobrad.ch_names` and the other `cobrad.*` keys.
+
+## Performance notes
+
+* Channels are filtered and resampled in parallel with rayon, and staging candidates run in parallel.
+  Use `--jobs N` to process several patients at once.
+* EDF files are memory-mapped and decoded in parallel.
+* mimalloc is the global allocator. The overlap-add filter allocates large FFT buffers, and glibc's
+  mmap/munmap for those made parallel filtering about 3 times slower.
+* The FFT is a pocketfft port that produces exactly scipy's results, which keeps decisions such as YASA's
+  zero-crossing features identical. It is about 2 to 3 times slower than rustfft, which is the cost of bit-exactness.

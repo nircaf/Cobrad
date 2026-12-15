@@ -115,6 +115,7 @@ pre.log { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.4
     renderChart();
   };
   $('log').textContent = (D.log_tail || []).join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
 
   const STATUS = {
     success: ['var(--good)', 'Success'], failed: ['var(--critical)', 'Failed'],
