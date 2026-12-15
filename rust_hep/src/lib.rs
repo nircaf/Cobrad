@@ -2,6 +2,7 @@
 pub mod channels;
 pub mod dsp;
 pub mod edf;
+pub mod hep;
 pub mod npy;
 pub mod raw;
 pub mod discovery;
