@@ -10,6 +10,10 @@ thread_local! {
 
 /// `scipy.fft.rfft(x, n)`: zero-pad / truncate x to n, return n//2+1 bins.
 pub fn rfft(x: &[f64], n: usize) -> Vec<Complex64> {
+    // bit-exact pocketfft port when the length is covered (scipy rounding reproduced)
+    if let Some(out) = crate::yasa::pocketfft::rfft(x, n) {
+        return out;
+    }
     let mut input = vec![0.0; n];
     let m = x.len().min(n);
     input[..m].copy_from_slice(&x[..m]);
@@ -23,6 +27,9 @@ pub fn rfft(x: &[f64], n: usize) -> Vec<Complex64> {
 
 /// `scipy.fft.irfft(X, n)`: crop / zero-pad spectrum to n//2+1, ignore imag of DC & Nyquist.
 pub fn irfft(xf: &[Complex64], n: usize) -> Vec<f64> {
+    if let Some(out) = crate::yasa::pocketfft::irfft(xf, n) {
+        return out;
+    }
     let nb = n / 2 + 1;
     let mut spec = vec![Complex64::new(0.0, 0.0); nb];
     let m = xf.len().min(nb);

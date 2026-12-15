@@ -451,7 +451,8 @@ pub fn welch(x: &[f64], fs: f64, window: &str, nperseg: usize, average: &str) ->
             seg[i] = (chunk[i] - m) * win[i];
         }
         let xf = rfft(&seg, nfft);
-        let mut p: Vec<f64> = xf.iter().map(|c| (c.conj() * c).re * scale).collect();
+        // numpy's complex multiply of conj(X)*X uses FMA: re = fma(a, a, b*b)
+        let mut p: Vec<f64> = xf.iter().map(|c| crate::yasa::npcomplex::abs2(*c) * scale).collect();
         if nfft % 2 == 0 {
             for v in p[1..nf - 1].iter_mut() {
                 *v *= 2.0;

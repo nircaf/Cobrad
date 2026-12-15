@@ -4,3 +4,4 @@ pub mod dsp;
 pub mod edf;
 pub mod npy;
 pub mod raw;
+pub mod yasa;
