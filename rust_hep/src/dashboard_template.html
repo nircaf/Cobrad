@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+{{REFRESH}}
+<title>HEP Processing Dashboard (Rust)</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --surface-2: #f2f2f2;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #e7e7e7; --border: #e0e0e0;
+  --series-1: #257de0; --individual: #b8b8b8;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --pending: #9c9c9c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --surface-2: #232323;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --border: #333333;
+    --series-1: #338ced; --individual: #4a4a4a;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --surface-2: #232323;
+  --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --border: #333333;
+  --series-1: #338ced; --individual: #4a4a4a;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body.viz-root { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--page); color: var(--text-primary); padding: 24px; font-size: 14px; }
+header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 20px; gap: 12px; flex-wrap: wrap; }
+header h1 { font-size: 1.4rem; font-weight: 650; }
+.muted { color: var(--text-secondary); }
+.controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+.controls label { color: var(--text-secondary); font-size: 0.85rem; display: flex; gap: 6px; align-items: center; }
+select, button { font: inherit; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); color: var(--text-primary); }
+button { cursor: pointer; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.tile .label { color: var(--text-secondary); font-size: 0.8rem; }
+.tile .value { font-size: 1.8rem; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.tile .sub { color: var(--text-secondary); font-size: 0.8rem; margin-top: 2px; }
+.bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--surface-2); margin-top: 10px; gap: 2px; }
+.bar > div { height: 100%; }
+section { margin-bottom: 24px; }
+section h2 { font-size: 1rem; font-weight: 600; margin-bottom: 10px; }
+.chart-wrap { position: relative; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+.tooltip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-secondary); margin-top: 6px; flex-wrap: wrap; }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; cursor: pointer; user-select: none; position: sticky; top: 0; background: var(--surface-1); }
+td.num, th.num { text-align: right; }
+.table-scroll { max-height: 520px; overflow: auto; }
+.status { display: inline-flex; gap: 5px; align-items: center; }
+.status i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+pre.log { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.45; background: var(--surface-2); padding: 10px; border-radius: 6px; white-space: pre-wrap; }
+.empty { color: var(--text-secondary); padding: 24px; text-align: center; }
+</style>
+</head>
+<body class="viz-root">
+<header>
+  <h1>HEP Processing Dashboard</h1>
+  <div class="muted">Updated <span id="updated"></span> &middot; <button id="theme">Toggle theme</button></div>
+</header>
+
+<div class="controls">
+  <label>Run <select id="group"></select></label>
+  <label>Channel <select id="channel"></select></label>
+  <label><input type="checkbox" id="showInd" checked> individual patients</label>
+</div>
+
+<div class="grid" id="tiles"></div>
+
+<section class="card">
+  <h2 id="chartTitle">Grand-average HEP</h2>
+  <div class="chart-wrap" id="chartWrap">
+    <svg id="chart" viewBox="0 0 900 320" width="100%" role="img" aria-label="HEP average waveform"></svg>
+    <div class="tooltip" id="tip"></div>
+  </div>
+  <div class="legend" id="legend"></div>
+  <details style="margin-top:10px"><summary class="muted">Table view</summary><div class="table-scroll" id="chartTable"></div></details>
+</section>
+
+<section class="card">
+  <h2>Patients</h2>
+  <div class="table-scroll" id="patients"></div>
+</section>
+
+<section class="card">
+  <h2>Failure report</h2>
+  <div id="failures"></div>
+</section>
+
+<section class="card">
+  <h2>Log tail</h2>
+  <pre class="log" id="log"></pre>
+</section>
+
+<script type="application/json" id="data">{{DATA}}</script>
+<script>
+(function () {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const css = v => getComputedStyle(document.body).getPropertyValue(v).trim();
+  $('updated').textContent = D.updated;
+  $('theme').onclick = () => {
+    const r = document.documentElement;
+    const dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    r.dataset.theme = dark ? 'light' : 'dark';
+    renderChart();
+  };
+  $('log').textContent = (D.log_tail || []).join('\n');
+
+  const STATUS = {
+    success: ['var(--good)', 'Success'], failed: ['var(--critical)', 'Failed'],
+    skipped: ['var(--warning)', 'Skipped'], running: ['var(--series-1)', 'Running'], pending: ['var(--pending)', 'Pending'],
+  };
+  const statusCell = s => { const [c, l] = STATUS[s] || STATUS.pending; return `<span class="status"><i style="background:${c}"></i>${l}</span>`; };
+
+  const groups = D.groups || [];
+  const gSel = $('group');
+  if (!groups.length) {
+    $('tiles').innerHTML = '<div class="card empty">No results found yet.</div>';
+  }
+  groups.forEach((g, i) => gSel.add(new Option(`${g.project} / ${g.stage}`, i)));
+
+  function cur() { return groups[+gSel.value] || null; }
+
+  function renderTiles(g) {
+    const rows = g.rows || [];
+    const n = s => rows.filter(r => r.status === s).length;
+    const ok = n('success'), fail = n('failed'), skip = n('skipped');
+    const total = Math.max(g.total || 0, rows.length);
+    const pend = Math.max(0, total - ok - fail - skip);
+    const pct = x => total ? (100 * x / total).toFixed(1) : '0.0';
+    const okRows = rows.filter(r => r.status === 'success');
+    const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN;
+    const secs = mean(okRows.map(r => (r.seconds_staging_cleaning || 0) + (r.seconds_hep || 0)));
+    const rp = mean(okRows.map(r => r.n_rpeaks));
+    $('tiles').innerHTML = `
+      <div class="card tile"><div class="label">Processed</div><div class="value">${ok} / ${total}</div>
+        <div class="sub">${pct(ok)}% complete</div>
+        <div class="bar" title="success / failed / skipped / pending">
+          <div style="width:${pct(ok)}%;background:var(--good)"></div><div style="width:${pct(fail)}%;background:var(--critical)"></div>
+          <div style="width:${pct(skip)}%;background:var(--warning)"></div><div style="width:${pct(pend)}%;background:var(--pending)"></div></div></div>
+      <div class="card tile"><div class="label">Failed</div><div class="value">${fail}</div><div class="sub">${skip} skipped &middot; ${pend} pending</div></div>
+      <div class="card tile"><div class="label">Mean R-peaks / patient</div><div class="value">${isFinite(rp) ? rp.toFixed(0) : '–'}</div><div class="sub">after RR cleaning</div></div>
+      <div class="card tile"><div class="label">Mean runtime / patient</div><div class="value">${isFinite(secs) ? secs.toFixed(1) + ' s' : '–'}</div><div class="sub">staging + cleaning + HEP</div></div>`;
+  }
+
+  function fillChannels(g) {
+    const chans = Object.keys((D.hep || {})[g.key] || {});
+    const prev = $('channel').value;
+    $('channel').innerHTML = '';
+    chans.forEach(c => $('channel').add(new Option(c, c)));
+    if (chans.includes(prev)) $('channel').value = prev;
+    else if (chans.includes('Cz')) $('channel').value = 'Cz';
+  }
+
+  function renderChart() {
+    const g = cur(); const svg = $('chart');
+    svg.innerHTML = ''; $('legend').innerHTML = ''; $('chartTable').innerHTML = '';
+    if (!g) return;
+    const ch = $('channel').value;
+    const H = ((D.hep || {})[g.key] || {})[ch];
+    if (!H || !H.traces.length) { svg.innerHTML = `<text x="450" y="160" text-anchor="middle">No HEP data</text>`; return; }
+    $('chartTitle').textContent = `Grand-average HEP · ${ch} · n = ${H.traces.length}`;
+    const T = H.times, n = T.length;
+    const mean = T.map((_, i) => { let s = 0, k = 0; H.traces.forEach(tr => { const v = tr[i]; if (v != null) { s += v; k++; } }); return k ? s / k : null; });
+    const showInd = $('showInd').checked;
+    let lo = Infinity, hi = -Infinity;
+    (showInd ? H.traces.concat([mean]) : [mean]).forEach(tr => tr.forEach(v => { if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }));
+    if (!isFinite(lo)) { lo = -1; hi = 1; }
+    const padY = (hi - lo) * 0.08 || 1; lo -= padY; hi += padY;
+    const W = 900, Ht = 320, m = { l: 56, r: 16, t: 12, b: 34 };
+    const x = t => m.l + (t - T[0]) / (T[n - 1] - T[0]) * (W - m.l - m.r);
+    const y = v => m.t + (hi - v) / (hi - lo) * (Ht - m.t - m.b);
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; svg.appendChild(e); return e; };
+    const nice = (a, b, k) => { const span = b - a, step0 = span / k, mag = Math.pow(10, Math.floor(Math.log10(step0))); const step = [1, 2, 5, 10].map(s => s * mag).find(s => span / s <= k) || mag * 10; const out = []; for (let v = Math.ceil(a / step) * step; v <= b + 1e-12; v += step) out.push(+v.toFixed(10)); return out; };
+    nice(lo, hi, 6).forEach(v => { el('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: css('--grid'), 'stroke-width': 1 }); el('text', { x: m.l - 6, y: y(v) + 4, 'text-anchor': 'end' }, v); });
+    nice(T[0], T[n - 1], 8).forEach(t => el('text', { x: x(t), y: Ht - m.b + 16, 'text-anchor': 'middle' }, (t * 1000).toFixed(0)));
+    el('text', { x: (m.l + W - m.r) / 2, y: Ht - 4, 'text-anchor': 'middle' }, 'Time from R-peak (ms)');
+    el('text', { x: 12, y: (m.t + Ht - m.b) / 2, 'text-anchor': 'middle', transform: `rotate(-90 12 ${(m.t + Ht - m.b) / 2})` }, 'Amplitude (µV)');
+    if (T[0] < 0 && T[n - 1] > 0) el('line', { x1: x(0), x2: x(0), y1: m.t, y2: Ht - m.b, stroke: css('--text-secondary'), 'stroke-dasharray': '3 3', 'stroke-width': 1 });
+    const path = tr => { let d = '', pen = false; tr.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(T[i]).toFixed(1) + ',' + y(v).toFixed(1); pen = true; }); return d; };
+    if (showInd) H.traces.forEach(tr => el('path', { d: path(tr), fill: 'none', stroke: css('--individual'), 'stroke-width': 1 }));
+    el('path', { d: path(mean), fill: 'none', stroke: css('--series-1'), 'stroke-width': 2, 'stroke-linejoin': 'round' });
+    $('legend').innerHTML = `<span style="--c:var(--series-1)">Grand mean</span>` + (showInd ? `<span style="--c:var(--individual)">Individual patients</span>` : '');
+    // hover: crosshair + tooltip
+    const cross = el('line', { y1: m.t, y2: Ht - m.b, stroke: css('--text-secondary'), 'stroke-width': 1, visibility: 'hidden' });
+    const dot = el('circle', { r: 4, fill: css('--series-1'), stroke: css('--surface-1'), 'stroke-width': 2, visibility: 'hidden' });
+    const hit = el('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: Ht - m.t - m.b, fill: 'transparent' });
+    const tip = $('tip');
+    hit.addEventListener('mousemove', ev => {
+      const r = svg.getBoundingClientRect(); const px = (ev.clientX - r.left) * W / r.width;
+      const t = T[0] + (px - m.l) / (W - m.l - m.r) * (T[n - 1] - T[0]);
+      let i = 0, best = Infinity; T.forEach((tt, j) => { const d = Math.abs(tt - t); if (d < best) { best = d; i = j; } });
+      if (mean[i] == null) return;
+      cross.setAttribute('x1', x(T[i])); cross.setAttribute('x2', x(T[i])); cross.setAttribute('visibility', 'visible');
+      dot.setAttribute('cx', x(T[i])); dot.setAttribute('cy', y(mean[i])); dot.setAttribute('visibility', 'visible');
+      const vals = H.traces.map(tr => tr[i]).filter(v => v != null).sort((a, b) => a - b);
+      tip.innerHTML = `<b>${(T[i] * 1000).toFixed(1)} ms</b><br>Mean ${mean[i].toFixed(3)} µV<br>Range ${vals[0].toFixed(3)} – ${vals[vals.length - 1].toFixed(3)} µV<br>n = ${vals.length}`;
+      tip.style.display = 'block';
+      const bx = x(T[i]) * r.width / W; tip.style.left = (bx + 12 + 180 > r.width ? bx - 190 : bx + 12) + 'px'; tip.style.top = '10px';
+    });
+    hit.addEventListener('mouseleave', () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); });
+    // table view
+    let tbl = '<table><thead><tr><th class="num">ms</th><th class="num">mean µV</th>' + H.pids.map(p => `<th class="num">${esc(p)}</th>`).join('') + '</tr></thead><tbody>';
+    T.forEach((t, i) => { tbl += `<tr><td class="num">${(t * 1000).toFixed(1)}</td><td class="num">${mean[i] == null ? '' : mean[i].toFixed(3)}</td>` + H.traces.map(tr => `<td class="num">${tr[i] == null ? '' : tr[i].toFixed(3)}</td>`).join('') + '</tr>'; });
+    $('chartTable').innerHTML = tbl + '</tbody></table>';
+  }
+
+  const COLS = [
+    ['patient_id', 'Patient'], ['status', 'Status'], ['reason', 'Reason'], ['staging_electrode', 'Electrode'],
+    ['segment_start_s', 'Start s', 1], ['segment_duration_s', 'Dur s', 1], ['n_channels', 'Ch', 1],
+    ['n_rpeaks', 'R-peaks', 1], ['rpeaks_removed_pct', 'RR removed %', 1], ['n_windows_kept', 'Win kept', 1],
+    ['n_windows_total', 'Win total', 1], ['flipped_channels', 'Flipped'],
+    ['seconds_staging_cleaning', 'Clean s', 1], ['seconds_hep', 'HEP s', 1],
+  ];
+  let sortKey = 'patient_id', sortDir = 1;
+  function fmt(v, num) { if (v == null || v === '' || (typeof v === 'number' && !isFinite(v))) return ''; if (num && typeof v === 'number') return Number.isInteger(v) ? v : v.toFixed(2); return esc(v); }
+  function renderPatients(g) {
+    const rows = (g.rows || []).slice().sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+    if (!rows.length) { $('patients').innerHTML = '<div class="empty">No patients processed yet.</div>'; return; }
+    let h = '<table><thead><tr>' + COLS.map(([k, l, n]) => `<th data-k="${k}" class="${n ? 'num' : ''}">${l}${k === sortKey ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('') + '</tr></thead><tbody>';
+    rows.forEach(r => { h += '<tr>' + COLS.map(([k, , n]) => k === 'status' ? `<td>${statusCell(r.status)}</td>` : `<td class="${n ? 'num' : ''}">${fmt(r[k], n)}</td>`).join('') + '</tr>'; });
+    $('patients').innerHTML = h + '</tbody></table>';
+    $('patients').querySelectorAll('th').forEach(th => th.onclick = () => { const k = th.dataset.k; sortDir = k === sortKey ? -sortDir : 1; sortKey = k; renderPatients(g); });
+  }
+  function renderFailures(g) {
+    const st = (g.status && g.status.patients) || {};
+    const bad = (g.rows || []).filter(r => r.status === 'failed' || r.status === 'skipped');
+    if (!bad.length) { $('failures').innerHTML = '<div class="empty">✓ No failures recorded.</div>'; return; }
+    const byReason = {};
+    bad.forEach(r => { (byReason[r.reason || 'unknown'] = byReason[r.reason || 'unknown'] || []).push(r); });
+    let h = '<table><thead><tr><th>Reason</th><th class="num">Count</th><th>Patients</th></tr></thead><tbody>';
+    Object.entries(byReason).sort((a, b) => b[1].length - a[1].length).forEach(([k, rs]) => {
+      h += `<tr><td>${esc(k)}</td><td class="num">${rs.length}</td><td style="white-space:normal">${rs.map(r => `<span title="${esc(r.detail || (st[r.patient_id] || {}).error || '')}">${esc(r.patient_id)}</span>`).join(', ')}</td></tr>`;
+    });
+    $('failures').innerHTML = h + '</tbody></table>';
+  }
+  function renderAll() { const g = cur(); if (!g) return; renderTiles(g); fillChannels(g); renderChart(); renderPatients(g); renderFailures(g); }
+  gSel.onchange = renderAll; $('channel').onchange = renderChart; $('showInd').onchange = renderChart;
+  renderAll();
+})();
+</script>
+</body>
+</html>
