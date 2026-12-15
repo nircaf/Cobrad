@@ -369,18 +369,18 @@ impl RfftPlan {
 }
 
 fn radf2(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + l1 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + l1 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + 2 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let (a, b) = pm(cc_(0, k, 0), cc_(0, k, 1));
-        ch[chi(0, 0, k)] = a;
-        ch[chi(ido - 1, 1, k)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, 0, k)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 1, k)) = b; }
     }
     if ido & 1 == 0 {
         for k in 0..l1 {
-            ch[chi(0, 1, k)] = -cc_(ido - 1, k, 1);
-            ch[chi(ido - 1, 0, k)] = cc_(ido - 1, k, 0);
+            unsafe { *ch.get_unchecked_mut(chi(0, 1, k)) = -cc_(ido - 1, k, 1); }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, 0, k)) = cc_(ido - 1, k, 0); }
         }
     }
     if ido <= 2 {
@@ -392,25 +392,25 @@ fn radf2(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let ic = ido - i;
             let (tr2, ti2) = mulpm(wa_(0, i - 2), wa_(0, i - 1), cc_(i - 1, k, 1), cc_(i, k, 1));
             let (a, b) = pm(cc_(i - 1, k, 0), tr2);
-            ch[chi(i - 1, 0, k)] = a;
-            ch[chi(ic - 1, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 0, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 1, k)) = b; }
             let (a, b) = pm(ti2, cc_(i, k, 0));
-            ch[chi(i, 0, k)] = a;
-            ch[chi(ic, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 0, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 1, k)) = b; }
             i += 2;
         }
     }
 }
 
 fn radf3(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + l1 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + l1 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + 3 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let cr2 = cc_(0, k, 1) + cc_(0, k, 2);
-        ch[chi(0, 0, k)] = cc_(0, k, 0) + cr2;
-        ch[chi(0, 2, k)] = TAUI * (cc_(0, k, 2) - cc_(0, k, 1));
-        ch[chi(ido - 1, 1, k)] = cc_(0, k, 0) + TAUR * cr2;
+        unsafe { *ch.get_unchecked_mut(chi(0, 0, k)) = cc_(0, k, 0) + cr2; }
+        unsafe { *ch.get_unchecked_mut(chi(0, 2, k)) = TAUI * (cc_(0, k, 2) - cc_(0, k, 1)); }
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 1, k)) = cc_(0, k, 0) + TAUR * cr2; }
     }
     if ido == 1 {
         return;
@@ -427,46 +427,46 @@ fn radf3(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             di2 = t3;
             dr3 = t4;
             di3 = t2;
-            ch[chi(i - 1, 0, k)] = cc_(i - 1, k, 0) + dr2;
-            ch[chi(i, 0, k)] = cc_(i, k, 0) + di2;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 0, k)) = cc_(i - 1, k, 0) + dr2; }
+            unsafe { *ch.get_unchecked_mut(chi(i, 0, k)) = cc_(i, k, 0) + di2; }
             let tr2 = cc_(i - 1, k, 0) + TAUR * dr2;
             let ti2 = cc_(i, k, 0) + TAUR * di2;
             let tr3 = TAUI * dr3;
             let ti3 = TAUI * di3;
             let (a, b) = pm(tr2, tr3);
-            ch[chi(i - 1, 2, k)] = a;
-            ch[chi(ic - 1, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 1, k)) = b; }
             let (a, b) = pm(ti3, ti2);
-            ch[chi(i, 2, k)] = a;
-            ch[chi(ic, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 1, k)) = b; }
             i += 2;
         }
     }
 }
 
 fn radf4(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + l1 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + l1 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + 4 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let (tr1, b) = pm(cc_(0, k, 3), cc_(0, k, 1));
-        ch[chi(0, 2, k)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, 2, k)) = b; }
         let (tr2, b) = pm(cc_(0, k, 0), cc_(0, k, 2));
-        ch[chi(ido - 1, 1, k)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 1, k)) = b; }
         let (a, b) = pm(tr2, tr1);
-        ch[chi(0, 0, k)] = a;
-        ch[chi(ido - 1, 3, k)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, 0, k)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 3, k)) = b; }
     }
     if ido & 1 == 0 {
         for k in 0..l1 {
             let ti1 = -HSQT2 * (cc_(ido - 1, k, 1) + cc_(ido - 1, k, 3));
             let tr1 = HSQT2 * (cc_(ido - 1, k, 1) - cc_(ido - 1, k, 3));
             let (a, b) = pm(cc_(ido - 1, k, 0), tr1);
-            ch[chi(ido - 1, 0, k)] = a;
-            ch[chi(ido - 1, 2, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, 0, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, 2, k)) = b; }
             let (a, b) = pm(ti1, cc_(ido - 1, k, 2));
-            ch[chi(0, 3, k)] = a;
-            ch[chi(0, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(0, 3, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(0, 1, k)) = b; }
         }
     }
     if ido <= 2 {
@@ -484,34 +484,34 @@ fn radf4(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let (tr2, tr3) = pm(cc_(i - 1, k, 0), cr3);
             let (ti2, ti3) = pm(cc_(i, k, 0), ci3);
             let (a, b) = pm(tr2, tr1);
-            ch[chi(i - 1, 0, k)] = a;
-            ch[chi(ic - 1, 3, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 0, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 3, k)) = b; }
             let (a, b) = pm(ti1, ti2);
-            ch[chi(i, 0, k)] = a;
-            ch[chi(ic, 3, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 0, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 3, k)) = b; }
             let (a, b) = pm(tr3, ti4);
-            ch[chi(i - 1, 2, k)] = a;
-            ch[chi(ic - 1, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 1, k)) = b; }
             let (a, b) = pm(tr4, ti3);
-            ch[chi(i, 2, k)] = a;
-            ch[chi(ic, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 1, k)) = b; }
             i += 2;
         }
     }
 }
 
 fn radf5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + l1 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + l1 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + 5 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let (cr2, ci5) = pm(cc_(0, k, 4), cc_(0, k, 1));
         let (cr3, ci4) = pm(cc_(0, k, 3), cc_(0, k, 2));
-        ch[chi(0, 0, k)] = cc_(0, k, 0) + cr2 + cr3;
-        ch[chi(ido - 1, 1, k)] = cc_(0, k, 0) + TR11 * cr2 + TR12 * cr3;
-        ch[chi(0, 2, k)] = TI11 * ci5 + TI12 * ci4;
-        ch[chi(ido - 1, 3, k)] = cc_(0, k, 0) + TR12 * cr2 + TR11 * cr3;
-        ch[chi(0, 4, k)] = TI12 * ci5 - TI11 * ci4;
+        unsafe { *ch.get_unchecked_mut(chi(0, 0, k)) = cc_(0, k, 0) + cr2 + cr3; }
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 1, k)) = cc_(0, k, 0) + TR11 * cr2 + TR12 * cr3; }
+        unsafe { *ch.get_unchecked_mut(chi(0, 2, k)) = TI11 * ci5 + TI12 * ci4; }
+        unsafe { *ch.get_unchecked_mut(chi(ido - 1, 3, k)) = cc_(0, k, 0) + TR12 * cr2 + TR11 * cr3; }
+        unsafe { *ch.get_unchecked_mut(chi(0, 4, k)) = TI12 * ci5 - TI11 * ci4; }
     }
     if ido == 1 {
         return;
@@ -538,8 +538,8 @@ fn radf5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
                 dr4 = t4;
                 di4 = t2;
             }
-            ch[chi(i - 1, 0, k)] = cc_(i - 1, k, 0) + dr2 + dr3;
-            ch[chi(i, 0, k)] = cc_(i, k, 0) + di2 + di3;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 0, k)) = cc_(i - 1, k, 0) + dr2 + dr3; }
+            unsafe { *ch.get_unchecked_mut(chi(i, 0, k)) = cc_(i, k, 0) + di2 + di3; }
             let tr2 = cc_(i - 1, k, 0) + TR11 * dr2 + TR12 * dr3;
             let ti2 = cc_(i, k, 0) + TR11 * di2 + TR12 * di3;
             let tr3 = cc_(i - 1, k, 0) + TR12 * dr2 + TR11 * dr3;
@@ -549,17 +549,17 @@ fn radf5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let tr4 = TI12 * dr5 - TI11 * dr4;
             let ti4 = TI12 * di5 - TI11 * di4;
             let (a, b) = pm(tr2, tr5);
-            ch[chi(i - 1, 2, k)] = a;
-            ch[chi(ic - 1, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 1, k)) = b; }
             let (a, b) = pm(ti5, ti2);
-            ch[chi(i, 2, k)] = a;
-            ch[chi(ic, 1, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 2, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 1, k)) = b; }
             let (a, b) = pm(tr3, tr4);
-            ch[chi(i - 1, 4, k)] = a;
-            ch[chi(ic - 1, 3, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, 4, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic - 1, 3, k)) = b; }
             let (a, b) = pm(ti4, ti3);
-            ch[chi(i, 4, k)] = a;
-            ch[chi(ic, 3, k)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, 4, k)) = a; }
+            unsafe { *ch.get_unchecked_mut(chi(ic, 3, k)) = b; }
             i += 2;
             ic = ic.wrapping_sub(2);
         }
@@ -567,18 +567,18 @@ fn radf5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
 }
 
 fn radb2(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + 2 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + 2 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let (a, b) = pm(cc_(0, 0, k), cc_(ido - 1, 1, k));
-        ch[chi(0, k, 0)] = a;
-        ch[chi(0, k, 1)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 0)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 1)) = b; }
     }
     if ido & 1 == 0 {
         for k in 0..l1 {
-            ch[chi(ido - 1, k, 0)] = 2.0 * cc_(ido - 1, 0, k);
-            ch[chi(ido - 1, k, 1)] = -2.0 * cc_(0, 1, k);
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 0)) = 2.0 * cc_(ido - 1, 0, k); }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 1)) = -2.0 * cc_(0, 1, k); }
         }
     }
     if ido <= 2 {
@@ -589,29 +589,29 @@ fn radb2(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
         while i < ido {
             let ic = ido - i;
             let (a, tr2) = pm(cc_(i - 1, 0, k), cc_(ic - 1, 1, k));
-            ch[chi(i - 1, k, 0)] = a;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 0)) = a; }
             let (ti2, b) = pm(cc_(i, 0, k), cc_(ic, 1, k));
-            ch[chi(i, k, 0)] = b;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 0)) = b; }
             let (x, y) = mulpm(wa_(0, i - 2), wa_(0, i - 1), ti2, tr2);
-            ch[chi(i, k, 1)] = x;
-            ch[chi(i - 1, k, 1)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 1)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 1)) = y; }
             i += 2;
         }
     }
 }
 
 fn radb3(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + 3 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + 3 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let tr2 = 2.0 * cc_(ido - 1, 1, k);
         let cr2 = cc_(0, 0, k) + TAUR * tr2;
-        ch[chi(0, k, 0)] = cc_(0, 0, k) + tr2;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 0)) = cc_(0, 0, k) + tr2; }
         let ci3 = (2.0 * TAUI) * cc_(0, 2, k);
         let (a, b) = pm(cr2, ci3);
-        ch[chi(0, k, 2)] = a;
-        ch[chi(0, k, 1)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 2)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 1)) = b; }
     }
     if ido == 1 {
         return;
@@ -624,18 +624,18 @@ fn radb3(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let ti2 = cc_(i, 2, k) - cc_(ic, 1, k);
             let cr2 = cc_(i - 1, 0, k) + TAUR * tr2;
             let ci2 = cc_(i, 0, k) + TAUR * ti2;
-            ch[chi(i - 1, k, 0)] = cc_(i - 1, 0, k) + tr2;
-            ch[chi(i, k, 0)] = cc_(i, 0, k) + ti2;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 0)) = cc_(i - 1, 0, k) + tr2; }
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 0)) = cc_(i, 0, k) + ti2; }
             let cr3 = TAUI * (cc_(i - 1, 2, k) - cc_(ic - 1, 1, k));
             let ci3 = TAUI * (cc_(i, 2, k) + cc_(ic, 1, k));
             let (dr3, dr2) = pm(cr2, ci3);
             let (di2, di3) = pm(ci2, cr3);
             let (x, y) = mulpm(wa_(0, i - 2), wa_(0, i - 1), di2, dr2);
-            ch[chi(i, k, 1)] = x;
-            ch[chi(i - 1, k, 1)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 1)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 1)) = y; }
             let (x, y) = mulpm(wa_(1, i - 2), wa_(1, i - 1), di3, dr3);
-            ch[chi(i, k, 2)] = x;
-            ch[chi(i - 1, k, 2)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 2)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 2)) = y; }
             i += 2;
             ic = ic.wrapping_sub(2);
         }
@@ -643,28 +643,28 @@ fn radb3(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
 }
 
 fn radb4(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + 4 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + 4 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let (tr2, tr1) = pm(cc_(0, 0, k), cc_(ido - 1, 3, k));
         let tr3 = 2.0 * cc_(ido - 1, 1, k);
         let tr4 = 2.0 * cc_(0, 2, k);
         let (a, b) = pm(tr2, tr3);
-        ch[chi(0, k, 0)] = a;
-        ch[chi(0, k, 2)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 0)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 2)) = b; }
         let (a, b) = pm(tr1, tr4);
-        ch[chi(0, k, 3)] = a;
-        ch[chi(0, k, 1)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 3)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 1)) = b; }
     }
     if ido & 1 == 0 {
         for k in 0..l1 {
             let (ti1, ti2) = pm(cc_(0, 3, k), cc_(0, 1, k));
             let (tr2, tr1) = pm(cc_(ido - 1, 0, k), cc_(ido - 1, 2, k));
-            ch[chi(ido - 1, k, 0)] = tr2 + tr2;
-            ch[chi(ido - 1, k, 1)] = SQRT2 * (tr1 - ti1);
-            ch[chi(ido - 1, k, 2)] = ti2 + ti2;
-            ch[chi(ido - 1, k, 3)] = -SQRT2 * (tr1 + ti1);
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 0)) = tr2 + tr2; }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 1)) = SQRT2 * (tr1 - ti1); }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 2)) = ti2 + ti2; }
+            unsafe { *ch.get_unchecked_mut(chi(ido - 1, k, 3)) = -SQRT2 * (tr1 + ti1); }
         }
     }
     if ido <= 2 {
@@ -679,44 +679,44 @@ fn radb4(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let (tr4, ti3) = pm(cc_(i, 2, k), cc_(ic, 1, k));
             let (tr3, ti4) = pm(cc_(i - 1, 2, k), cc_(ic - 1, 1, k));
             let (a, cr3) = pm(tr2, tr3);
-            ch[chi(i - 1, k, 0)] = a;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 0)) = a; }
             let (a, ci3) = pm(ti2, ti3);
-            ch[chi(i, k, 0)] = a;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 0)) = a; }
             let (cr4, cr2) = pm(tr1, tr4);
             let (ci2, ci4) = pm(ti1, ti4);
             let (x, y) = mulpm(wa_(0, i - 2), wa_(0, i - 1), ci2, cr2);
-            ch[chi(i, k, 1)] = x;
-            ch[chi(i - 1, k, 1)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 1)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 1)) = y; }
             let (x, y) = mulpm(wa_(1, i - 2), wa_(1, i - 1), ci3, cr3);
-            ch[chi(i, k, 2)] = x;
-            ch[chi(i - 1, k, 2)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 2)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 2)) = y; }
             let (x, y) = mulpm(wa_(2, i - 2), wa_(2, i - 1), ci4, cr4);
-            ch[chi(i, k, 3)] = x;
-            ch[chi(i - 1, k, 3)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 3)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 3)) = y; }
             i += 2;
         }
     }
 }
 
 fn radb5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
-    let cc_ = |a: usize, b: usize, c: usize| cc[a + ido * (b + 5 * c)];
+    let cc_ = |a: usize, b: usize, c: usize| unsafe { *cc.get_unchecked(a + ido * (b + 5 * c)) };
     let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
-    let wa_ = |x: usize, i: usize| wa[i + x * (ido - 1)];
+    let wa_ = |x: usize, i: usize| unsafe { *wa.get_unchecked(i + x * (ido - 1)) };
     for k in 0..l1 {
         let ti5 = cc_(0, 2, k) + cc_(0, 2, k);
         let ti4 = cc_(0, 4, k) + cc_(0, 4, k);
         let tr2 = cc_(ido - 1, 1, k) + cc_(ido - 1, 1, k);
         let tr3 = cc_(ido - 1, 3, k) + cc_(ido - 1, 3, k);
-        ch[chi(0, k, 0)] = cc_(0, 0, k) + tr2 + tr3;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 0)) = cc_(0, 0, k) + tr2 + tr3; }
         let cr2 = cc_(0, 0, k) + TR11 * tr2 + TR12 * tr3;
         let cr3 = cc_(0, 0, k) + TR12 * tr2 + TR11 * tr3;
         let (ci5, ci4) = mulpm(ti5, ti4, TI11, TI12);
         let (a, b) = pm(cr2, ci5);
-        ch[chi(0, k, 4)] = a;
-        ch[chi(0, k, 1)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 4)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 1)) = b; }
         let (a, b) = pm(cr3, ci4);
-        ch[chi(0, k, 3)] = a;
-        ch[chi(0, k, 2)] = b;
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 3)) = a; }
+        unsafe { *ch.get_unchecked_mut(chi(0, k, 2)) = b; }
     }
     if ido == 1 {
         return;
@@ -729,8 +729,8 @@ fn radb5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let (ti5, ti2) = pm(cc_(i, 2, k), cc_(ic, 1, k));
             let (tr3, tr4) = pm(cc_(i - 1, 4, k), cc_(ic - 1, 3, k));
             let (ti4, ti3) = pm(cc_(i, 4, k), cc_(ic, 3, k));
-            ch[chi(i - 1, k, 0)] = cc_(i - 1, 0, k) + tr2 + tr3;
-            ch[chi(i, k, 0)] = cc_(i, 0, k) + ti2 + ti3;
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 0)) = cc_(i - 1, 0, k) + tr2 + tr3; }
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 0)) = cc_(i, 0, k) + ti2 + ti3; }
             let cr2 = cc_(i - 1, 0, k) + TR11 * tr2 + TR12 * tr3;
             let ci2 = cc_(i, 0, k) + TR11 * ti2 + TR12 * ti3;
             let cr3 = cc_(i - 1, 0, k) + TR12 * tr2 + TR11 * tr3;
@@ -742,17 +742,17 @@ fn radb5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
             let (dr5, dr2) = pm(cr2, ci5);
             let (di2, di5) = pm(ci2, cr5);
             let (x, y) = mulpm(wa_(0, i - 2), wa_(0, i - 1), di2, dr2);
-            ch[chi(i, k, 1)] = x;
-            ch[chi(i - 1, k, 1)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 1)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 1)) = y; }
             let (x, y) = mulpm(wa_(1, i - 2), wa_(1, i - 1), di3, dr3);
-            ch[chi(i, k, 2)] = x;
-            ch[chi(i - 1, k, 2)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 2)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 2)) = y; }
             let (x, y) = mulpm(wa_(2, i - 2), wa_(2, i - 1), di4, dr4);
-            ch[chi(i, k, 3)] = x;
-            ch[chi(i - 1, k, 3)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 3)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 3)) = y; }
             let (x, y) = mulpm(wa_(3, i - 2), wa_(3, i - 1), di5, dr5);
-            ch[chi(i, k, 4)] = x;
-            ch[chi(i - 1, k, 4)] = y;
+            unsafe { *ch.get_unchecked_mut(chi(i, k, 4)) = x; }
+            unsafe { *ch.get_unchecked_mut(chi(i - 1, k, 4)) = y; }
             i += 2;
             ic = ic.wrapping_sub(2);
         }

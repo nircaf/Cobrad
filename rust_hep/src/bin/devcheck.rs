@@ -1,3 +1,6 @@
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use cobrad_hep::*;
 use std::path::Path;
 use std::time::Instant;
