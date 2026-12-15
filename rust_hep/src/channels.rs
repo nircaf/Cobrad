@@ -167,8 +167,8 @@ pub fn rename_channels(raw: &mut Raw) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `detect_line_frequency(raw)`: Welch PSD (MNE: n_fft=256, hamming, no overlap, no detrend)
-/// on the first 30 s of the "data" (EEG-typed, non-bad) channels; 50 if P(50) > P(60) else 60.
+/// `detect_line_frequency(raw)`: Welch PSD (MNE `compute_psd(method='welch')` defaults:
+/// n_fft=2048, hamming, no overlap, per-segment mean removal) on the first 30 s of the "data" (EEG-typed, non-bad) channels; 50 if P(50) > P(60) else 60.
 pub fn detect_line_frequency(raw: &Raw) -> f64 {
     use crate::dsp::fft::rfft;
     use crate::dsp::numeric::np_sum;
@@ -176,7 +176,8 @@ pub fn detect_line_frequency(raw: &Raw) -> f64 {
     let picks = raw.data_picks();
     let sf = raw.sfreq;
     let stop = (((30.0 * sf).round_ties_even() as usize) + 1).min(raw.n_times());
-    let n_fft = 256usize.min(stop);
+    // MNE raises when n_fft (2048) > n_times; callers that must mirror that check it first.
+    let n_fft = 2048usize.min(stop);
     let win = get_window("hamming", n_fft, true);
     let w2: Vec<f64> = win.iter().map(|w| w * w).collect();
     let scale = 1.0 / (sf * np_sum(&w2));
@@ -191,7 +192,9 @@ pub fn detect_line_frequency(raw: &Raw) -> f64 {
         let x = &raw.data[p];
         let mut acc = vec![0.0; nf];
         for s in 0..n_seg {
-            let seg: Vec<f64> = (0..n_fft).map(|i| x[s * n_fft + i] * win[i]).collect();
+            let chunk = &x[s * n_fft..(s + 1) * n_fft];
+            let m = crate::dsp::numeric::np_mean(chunk);
+            let seg: Vec<f64> = (0..n_fft).map(|i| (chunk[i] - m) * win[i]).collect();
             let xf = rfft(&seg, n_fft);
             for f in 0..nf {
                 let mut v = (xf[f].conj() * xf[f]).re * scale;

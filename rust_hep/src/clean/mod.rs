@@ -184,6 +184,11 @@ pub fn clean_mne_raw_with(mut raw: Raw, filename: &str, opts: &CleanOptions, rep
     }
     raw.filter(Some(0.5), Some(nyq - 0.1), Some(&picks))?;
     raw.notch_filter(&arange(50.0, nyq, 50.0), Some(&picks))?;
+    // compute_psd(tmax=30) with MNE's default n_fft=2048 raises on shorter data
+    let n30 = (((30.0 * raw.sfreq).round_ties_even() as usize) + 1).min(raw.n_times());
+    if n30 < 2048 {
+        bail!("ValueError: If n_per_seg is None n_fft is not allowed to be > n_times (detect_line_frequency: {n30} samples)");
+    }
     let line_freq = detect_line_frequency(&raw);
     rep.line_freq = line_freq;
     tick(rep, "resample+filter+notch", &mut t);
