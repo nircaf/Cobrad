@@ -8,7 +8,7 @@
 //! `RandomState(seed)` before `find_all_bads`).
 
 use super::interp::make_interpolation_matrix;
-use super::np::{corr_pair, round_half_even};
+use super::np::{corr_pair, median_inplace, round_half_even};
 use super::rng::RandomState;
 use anyhow::{bail, Result};
 use rayon::prelude::*;
@@ -83,16 +83,18 @@ pub fn find_bad_by_ransac(
         .into_par_iter()
         .map(|w| {
             let (s, e) = (w * win, (w + 1) * win);
-            let mut preds = vec![vec![0.0f64; n_samples_r]; win * n_good];
+            // preds[(c * win + t) * n_samples_r + si]
+            let mut preds = vec![0.0f64; win * n_good * n_samples_r];
             for (si, (m, pk)) in mats.iter().zip(picks.iter()).enumerate() {
+                let cols: Vec<&[f64]> = pk.iter().map(|&g| &gdata[g][s..e]).collect();
                 for c in 0..n_good {
                     let row = &m[c];
                     for t in 0..win {
                         let mut acc = 0.0;
-                        for (k, &g) in pk.iter().enumerate() {
-                            acc += row[k] * gdata[g][s + t];
+                        for (k, col) in cols.iter().enumerate() {
+                            acc += row[k] * col[t];
                         }
-                        preds[c * win + t][si] = acc;
+                        preds[(c * win + t) * n_samples_r + si] = acc;
                     }
                 }
             }
@@ -100,9 +102,13 @@ pub fn find_bad_by_ransac(
                 .map(|c| {
                     let predicted: Vec<f64> = (0..win)
                         .map(|t| {
-                            let v = &mut preds[c * win + t];
-                            v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                            (v[n_samples_r / 2 - 1] + v[n_samples_r / 2]) / 2.0
+                            let o = (c * win + t) * n_samples_r;
+                            let v = &mut preds[o..o + n_samples_r];
+                            if v.iter().any(|x| x.is_nan()) {
+                                f64::NAN
+                            } else {
+                                median_inplace(v)
+                            }
                         })
                         .collect();
                     corr_pair(&gdata[c][s..e], &predicted)

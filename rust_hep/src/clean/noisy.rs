@@ -253,6 +253,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     let manual: BTreeSet<String> = inp.bads_manual.iter().cloned().collect();
     r.bad_by_manual = manual.iter().cloned().collect();
 
+    let mut prof = Prof::new();
     // ---- find_bad_by_nan_flat
     let nan_mask: Vec<bool> = raw_data.iter().map(|x| np_sum(x).is_nan()).collect();
     let flat_mask: Vec<bool> = raw_data.par_iter().map(|x| mad(x) < 1e-15 || np_std(x, 0) < 1e-15).collect();
@@ -267,6 +268,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     let n_samples = raw_data[0].len();
 
     // ---- EEGFiltered
+    prof.tick("before EEGFiltered");
     let filtered: Vec<Vec<f64>> = if sr <= 100.0 {
         eeg.iter().map(|x| x.to_vec()).collect()
     } else {
@@ -276,6 +278,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     let filt: Vec<&[f64]> = filtered.iter().map(|v| v.as_slice()).collect();
 
     // ---- deviation
+    prof.tick("before deviation");
     const IQR_TO_SD: f64 = 0.7413;
     let chan_amp: Vec<f64> = eeg.par_iter().map(|x| mat_iqr(x) * IQR_TO_SD).collect();
     let amp_sd = mat_iqr(&chan_amp) * IQR_TO_SD;
@@ -289,6 +292,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     r.deviation_z = dev_z;
 
     // ---- HF noise
+    prof.tick("before HF noise");
     const MAD_TO_SD: f64 = 1.4826;
     let mut hf_z = vec![0.0; n_orig];
     if sr > 100.0 {
@@ -311,6 +315,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     r.hf_z = hf_z;
 
     // ---- correlation (+ dropout)
+    prof.tick("before correlation (+ dropout)");
     let win = (1.0 * sr) as usize;
     let win_count = if n_samples > win + 1 { (n_samples - win - 1 + win - 1) / win } else { 0 };
     let per_win: Vec<(Vec<f64>, Vec<bool>)> = (0..win_count)
@@ -368,10 +373,12 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     r.corr_bad_frac = corr_frac;
 
     // ---- SNR
+    prof.tick("before SNR");
     let hf: BTreeSet<&String> = r.bad_by_hf_noise.iter().collect();
     r.bad_by_snr = r.bad_by_correlation.iter().filter(|c| hf.contains(c)).cloned().collect();
 
     // ---- PSD
+    prof.tick("before PSD");
     {
         let (freqs, psd) = psd_welch(&filt, sr, 1.0, 45.0);
         let lo: Vec<usize> = (0..freqs.len()).filter(|&i| freqs[i] >= 1.0 && freqs[i] < 15.0).collect();
@@ -405,6 +412,7 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
     }
 
     // ---- RANSAC
+    prof.tick("before RANSAC");
     if ransac {
         let mut exclude: Vec<String> = r.bad_by_correlation.clone();
         exclude.extend(r.bad_by_deviation.iter().cloned());
@@ -422,5 +430,23 @@ pub fn find_all_bads(inp: &NoisyInput, ransac: bool, rng: Option<&mut RandomStat
         }
         r.ransac_frac = Some(frac);
     }
+    prof.tick("end (RANSAC or PSD)");
     Ok(r)
+}
+
+/// Sub-stage timer printed to stderr when COBRAD_CLEAN_PROFILE is set (development aid).
+pub(crate) struct Prof {
+    on: bool,
+    t: std::time::Instant,
+}
+impl Prof {
+    pub(crate) fn new() -> Prof {
+        Prof { on: std::env::var_os("COBRAD_CLEAN_PROFILE").is_some(), t: std::time::Instant::now() }
+    }
+    pub(crate) fn tick(&mut self, what: &str) {
+        if self.on {
+            eprintln!("[profile] {what}: {:.3}s", self.t.elapsed().as_secs_f64());
+            self.t = std::time::Instant::now();
+        }
+    }
 }

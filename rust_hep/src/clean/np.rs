@@ -5,7 +5,41 @@
 //!   pairwise summation (`np_sum`);
 //! * reductions along `axis=0` of a C-contiguous 2-D array add the rows sequentially.
 
-pub use crate::dsp::numeric::{np_mean, np_median, np_std, np_sum, np_var};
+pub use crate::dsp::numeric::{np_mean, np_std, np_sum, np_var};
+
+fn cmp_f(a: &f64, b: &f64) -> std::cmp::Ordering {
+    a.partial_cmp(b).unwrap()
+}
+
+/// np.median (NaN-propagating). Selection instead of a full sort: the order statistics, and
+/// hence the result, are identical to numpy's partition-based median.
+pub fn np_median(a: &[f64]) -> f64 {
+    let n = a.len();
+    if n == 0 || a.iter().any(|v| v.is_nan()) {
+        return f64::NAN;
+    }
+    let mut v = a.to_vec();
+    median_inplace(&mut v)
+}
+
+/// median of a NaN-free buffer (reordered in place).
+pub fn median_inplace(v: &mut [f64]) -> f64 {
+    let n = v.len();
+    let (left, hi, _) = v.select_nth_unstable_by(n / 2, cmp_f);
+    let hi = *hi;
+    if n % 2 == 1 {
+        hi
+    } else {
+        // np.mean of the two middle values
+        let lo = left.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        (lo + hi) / 2.0
+    }
+}
+
+/// k-th smallest of a NaN-free buffer (reordered in place).
+fn kth(v: &mut [f64], k: usize) -> f64 {
+    *v.select_nth_unstable_by(k, cmp_f).1
+}
 
 /// Sort with NaN last (numpy sort order).
 pub fn sort_nan_last(v: &mut [f64]) {
@@ -34,8 +68,11 @@ pub fn nanmedian(a: &[f64]) -> f64 {
 /// pyprep.utils._mad of a 1-D array: median(|x - median(x)|).
 pub fn mad(x: &[f64]) -> f64 {
     let m = np_median(x);
-    let d: Vec<f64> = x.iter().map(|v| (v - m).abs()).collect();
-    np_median(&d)
+    if m.is_nan() {
+        return f64::NAN;
+    }
+    let mut d: Vec<f64> = x.iter().map(|v| (v - m).abs()).collect();
+    median_inplace(&mut d)
 }
 
 /// pyprep.utils._mat_quantile for a single 1-D vector (MATLAB-style quantile).
@@ -43,9 +80,20 @@ pub fn mat_quantile(arr: &[f64], q: f64) -> f64 {
     if arr.is_empty() {
         return f64::NAN;
     }
+    let n = arr.iter().filter(|v| v.is_finite()).count();
+    if n > 1 && !arr.iter().any(|v| v.is_nan()) {
+        let mut s = arr.to_vec();
+        let nf = n as f64;
+        let q_adj = (q - 0.5) * nf / (nf - 1.0) + 0.5;
+        let exact_idx = (nf - 1.0) * q_adj.clamp(0.0, 1.0);
+        let pre_idx = exact_idx.floor();
+        let post_idx = exact_idx.ceil();
+        let pre = kth(&mut s, pre_idx as usize);
+        let post = if post_idx == pre_idx { pre } else { kth(&mut s, post_idx as usize) };
+        return pre + (post - pre) * (exact_idx - pre_idx);
+    }
     let mut s = arr.to_vec();
     sort_nan_last(&mut s);
-    let n = s.iter().filter(|v| v.is_finite()).count();
     if n > 1 {
         let nf = n as f64;
         let q_adj = (q - 0.5) * nf / (nf - 1.0) + 0.5;

@@ -58,7 +58,9 @@ pub fn prep_pipeline(
     // ---- remove_line_noise
     let eeg: Vec<Vec<f64>> = if !line_freqs.is_empty() {
         let eeg_new = remove_trend(data, sfreq)?;
+        let mut prof = super::noisy::Prof::new();
         let eeg_clean: Vec<Vec<f64>> = eeg_new.par_iter().map(|x| spectrum_fit_1d(x, sfreq, line_freqs)).collect();
+        prof.tick("spectrum_fit");
         (0..n)
             .map(|i| {
                 data[i].iter().zip(&eeg_new[i]).zip(&eeg_clean[i]).map(|((r, nw), c)| (r - nw) + c).collect()
