@@ -8,7 +8,7 @@ standard_1020 head-frame positions) + small independent noise + 50 Hz line noise
 channels well correlated so PyPREP's robust reference can succeed. Non-EEG channels (ECG, LOC,
 ROC, emg, LOC-ROC) are appended as in the real pipeline.
 
---kind bad additionally makes one EEG channel flat and one dominated by broadband high-frequency
+--kind decorr swaps the Fp1 and O2 signals (RANSAC targets). --kind bad additionally makes one EEG channel flat and one dominated by broadband high-frequency
 noise, so bad-channel detection and spherical-spline interpolation are exercised.
 """
 import argparse
@@ -35,7 +35,7 @@ def pink(n, rng):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out')
-    ap.add_argument('--kind', default='smooth', choices=['smooth', 'bad'])
+    ap.add_argument('--kind', default='smooth', choices=['smooth', 'bad', 'decorr'])
     ap.add_argument('--n-eeg', type=int, default=19)
     ap.add_argument('--seconds', type=float, default=300)
     ap.add_argument('--sfreq', type=float, default=256)
@@ -74,6 +74,12 @@ def main():
     for _ in range(int(a.seconds / 60)):
         i0 = rng.integers(0, n - int(2 * sf))
         eeg[:, i0:i0 + int(sf)] += rng.uniform(80e-6, 200e-6) * np.hanning(int(sf))[None, :] * rng.choice([-1, 1])
+    if a.kind == 'decorr':
+        # swapped electrode pair: each channel stays well correlated with one (distant) channel,
+        # so only RANSAC's spatial prediction can flag it
+        if 'Fp1' in names and 'O2' in names:
+            i, j = names.index('Fp1'), names.index('O2')
+            eeg[[i, j]] = eeg[[j, i]]
     if a.kind == 'bad':
         flat = names.index('T4') if 'T4' in names else len(names) - 1
         noisy = names.index('Pz') if 'Pz' in names else 0
