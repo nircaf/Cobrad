@@ -6,6 +6,17 @@
 //! RANSAC, Reference, PrepPipeline), autoreject 0.5.2 (thresholds with StratifiedShuffleSplit +
 //! Bayesian optimisation, consensus/n_interpolate KFold grid search), scikit-learn split logic
 //! and numpy's legacy MT19937 RandomState.
+//!
+//! Reproducibility (validated with `clean_check` against Python dumps, see `rust_hep/validation`):
+//! continuous outputs agree to ~1e-12 relative and every discrete decision (bad channels per
+//! detector, robust-reference outcome, AutoReject consensus / n_interpolate / bad epochs) is
+//! identical. Not bit-reproducible by construction:
+//! * RANSAC subsets: Python draws them from numpy's unseeded global RNG (`ransac.rs`); Rust uses
+//!   `CleanOptions::ransac_seed`, matching Python whenever its RNG is seeded the same way.
+//! * AutoReject `bayes_opt` proposals: the GP is numerically singular (cond ~1e11), so proposals
+//!   depend on LAPACK rounding. With `COBRAD_SCIPY_OPENBLAS` / `COBRAD_NUMPY_OPENBLAS` set
+//!   (`blas.rs`) the same OpenBLAS routines are used and traces match except where ~1e-15 input
+//!   differences flip a near-tie; the chosen thresholds agree to ~1e-12 either way.
 
 pub mod autoreject;
 pub mod blas;

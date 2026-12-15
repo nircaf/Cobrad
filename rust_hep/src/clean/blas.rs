@@ -203,3 +203,26 @@ pub fn np_exp(x: f64) -> f64 {
     // vscalefpd: res * 2^floor(n)
     res * 2f64.powi(n.floor() as i32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// reference bits from numpy 2.1.3 `np.exp` on an AVX512_SKX CPU
+    #[test]
+    fn np_exp_matches_numpy() {
+        let cases: [(f64, u64); 8] = [
+            (-1.5490658110979183e-10, 0x3fefffffffeab5b5),
+            (-2.7, 0x3fb13461675400c2),
+            (0.5, 0x3ffa61298e1e069c),
+            (3.3, 0x403b1cd5e7807b7b),
+            (-700.0, 0x00d14f2b0fb9307f),
+            (123.456, 0x4b11428e1cbc0143),
+            (-0.001, 0x3feff7cfe56f1a9e),
+            (7.25e-05, 0x3ff0004c0646abcd),
+        ];
+        for (x, bits) in cases {
+            assert_eq!(np_exp(x).to_bits(), bits, "np_exp({x})");
+        }
+    }
+}
