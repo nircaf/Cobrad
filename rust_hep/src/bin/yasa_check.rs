@@ -110,9 +110,35 @@ fn main() -> Result<()> {
         npy::write_f64(&out.join("h_256_0.1_40.npy"), &h, &[h.len()])?;
         let h = create_filter(512.0, Some(0.5), Some(255.9), 3686400)?;
         npy::write_f64(&out.join("h_512_0.5_255.9.npy"), &h, &[h.len()])?;
+        let h = create_filter(500.0, Some(0.5), Some(249.9), 3600000)?;
+        npy::write_f64(&out.join("h_500_0.5_249.9.npy"), &h, &[h.len()])?;
         let f = raw::arange(50.0, 256.0, 50.0);
         let h = create_notch(512.0, &f, 3686400)?;
         npy::write_f64(&out.join("h_notch512.npy"), &h, &[h.len()])?;
+        return Ok(());
+    }
+    if args.len() == 3 && args[1] == "--bench-fft" {
+        // time rfft+irfft of length N: pocketfft port (scipy-exact) vs realfft/rustfft
+        let n: usize = args[2].parse()?;
+        let x: Vec<f64> = (0..n).map(|i| ((i * 7919) % 1000) as f64 / 1000.0 - 0.5).collect();
+        let _ = dsp::fft::irfft(&dsp::fft::rfft(&x, n), n); // plan
+        let t = Instant::now();
+        for _ in 0..3 {
+            let _ = dsp::fft::irfft(&dsp::fft::rfft(&x, n), n);
+        }
+        let tp = t.elapsed() / 3;
+        let mut planner = realfft::RealFftPlanner::<f64>::new();
+        let (f, b) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+        let t = Instant::now();
+        for _ in 0..3 {
+            let mut inp = x.clone();
+            let mut sp = f.make_output_vec();
+            f.process(&mut inp, &mut sp)?;
+            let mut out = b.make_output_vec();
+            let _ = b.process(&mut sp, &mut out);
+        }
+        let tr = t.elapsed() / 3;
+        println!("n={n}: pocketfft port {tp:?}  realfft {tr:?}");
         return Ok(());
     }
     if args.len() == 4 && args[1] == "--probe-fft" {
@@ -142,6 +168,8 @@ fn main() -> Result<()> {
         npy::write_2d(&out.join("p_filter.npy"), &raw.data)?;
         raw.resample(256.0);
         npy::write_2d(&out.join("p_resample.npy"), &raw.data)?;
+        // FFT lengths planned on this (main) thread; worker threads plan their own copies
+        println!("fft plans (main thread): {:?}", yasa::pocketfft::planned_lengths());
         return Ok(());
     }
     if args.len() < 4 {

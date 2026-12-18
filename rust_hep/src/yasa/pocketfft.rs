@@ -1187,6 +1187,26 @@ fn plan(n: usize) -> Rc<RPlan> {
     PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| Rc::new(RPlan::new(n))).clone())
 }
 
+/// Lengths planned so far on this thread with their plan kind (debug aid):
+/// "radix2345" (packed, factors 2-5 only), "generic" (packed with radfg/radbg), "bluestein".
+pub fn planned_lengths() -> Vec<(usize, &'static str)> {
+    let mut v: Vec<(usize, &'static str)> = PLANS.with(|p| {
+        p.borrow()
+            .iter()
+            .map(|(&n, pl)| {
+                let kind = match &**pl {
+                    RPlan::Blue(_) => "bluestein",
+                    RPlan::Packed(r) if r.fact.iter().any(|f| f.0 > 5) => "generic",
+                    RPlan::Packed(_) => "radix2345",
+                };
+                (n, kind)
+            })
+            .collect()
+    });
+    v.sort();
+    v
+}
+
 /// `scipy.fft.rfft(x, n)` exactly (any n >= 1).
 pub fn rfft(x: &[f64], n: usize) -> Vec<Complex64> {
     let p = plan(n);
