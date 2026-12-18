@@ -56,7 +56,7 @@ fn ld_div_to_f64(m: u64, e: i32, n: u64) -> f64 {
 }
 
 /// `sincos_2pibyn<double>`
-struct SinCos {
+pub(crate) struct SinCos {
     n: usize,
     mask: usize,
     shift: usize,
@@ -95,7 +95,7 @@ impl SinCos {
         }
     }
 
-    fn new(n: usize) -> SinCos {
+    pub(crate) fn new(n: usize) -> SinCos {
         // 0.25L*pi/n ; pi as long double = 0xC90FDAA22168C235 * 2^-62
         let ang = ld_div_to_f64(0xC90F_DAA2_2168_C235, -64, n as u64);
         let nval = (n + 2) / 2;
@@ -115,7 +115,7 @@ impl SinCos {
         SinCos { n, mask, shift, v1, v2 }
     }
 
-    fn get(&self, idx: usize) -> (f64, f64) {
+    pub(crate) fn get(&self, idx: usize) -> (f64, f64) {
         if 2 * idx <= self.n {
             let x1 = self.v1[idx & self.mask];
             let x2 = self.v2[idx >> self.shift];
@@ -153,7 +153,7 @@ pub struct RfftPlan {
     mem: Vec<f64>,
 }
 
-fn largest_prime_factor(mut n: usize) -> usize {
+pub(crate) fn largest_prime_factor(mut n: usize) -> usize {
     let mut res = 1;
     while n & 1 == 0 {
         res = 2;
@@ -173,7 +173,7 @@ fn largest_prime_factor(mut n: usize) -> usize {
     res
 }
 
-fn cost_guess(mut n: usize) -> f64 {
+pub(crate) fn cost_guess(mut n: usize) -> f64 {
     let lfp = 1.1;
     let ni = n;
     let mut result = 0.0;
@@ -196,7 +196,7 @@ fn cost_guess(mut n: usize) -> f64 {
 }
 
 /// `util::good_size_cmplx`: smallest 2^a 3^b 5^c 7^d 11^e >= n
-fn good_size_cmplx(n: usize) -> usize {
+pub(crate) fn good_size_cmplx(n: usize) -> usize {
     if n <= 12 {
         return n;
     }
