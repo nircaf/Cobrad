@@ -151,6 +151,9 @@ pub struct SegmentBandpower {
     pub sfreq: f64,
     pub channels: Vec<String>,
     pub n_epochs: usize,
+    /// start of the segment in the recording (s), from the segment metadata
+    /// `cobrad.segment_start_s` (NaN when unknown); gives `onset_recording_s`
+    pub segment_start_s: f64,
     /// feats[epoch][channel]
     pub feats: Vec<Vec<EpochFeatures>>,
 }
@@ -165,7 +168,16 @@ pub fn segment_bandpower(raw: &Raw) -> SegmentBandpower {
     let uv: Vec<Vec<f64>> = picks.iter().map(|&i| raw.data[i].iter().map(|v| v * 1e6).collect()).collect();
     let feats: Vec<Vec<EpochFeatures>> =
         (0..n_epochs).into_par_iter().map(|e| uv.iter().map(|x| epoch_features(&x[e * spe..(e + 1) * spe], sf)).collect()).collect();
-    SegmentBandpower { sfreq: sf, channels: picks.iter().map(|&i| raw.ch_names[i].clone()).collect(), n_epochs, feats }
+    SegmentBandpower { sfreq: sf, channels: picks.iter().map(|&i| raw.ch_names[i].clone()).collect(), n_epochs, segment_start_s: f64::NAN, feats }
+}
+
+/// [`segment_bandpower`] of a segment Parquet written by the pipeline (`output::write_segment`),
+/// with `segment_start_s` taken from its metadata.
+pub fn segment_bandpower_file(path: &Path) -> Result<SegmentBandpower> {
+    let (raw, kv) = crate::output::read_segment(path)?;
+    let mut sb = segment_bandpower(&raw);
+    sb.segment_start_s = kv.get("cobrad.segment_start_s").and_then(|v| v.parse().ok()).unwrap_or(f64::NAN);
+    Ok(sb)
 }
 
 type Getter = fn(&EpochFeatures) -> f64;
@@ -210,7 +222,9 @@ pub fn epochs_table(project: &str, stage: &str, pid: &str, sb: &SegmentBandpower
         }
     }
     t.push("epoch", "index", Col::I64(ep));
+    let onr: Vec<f64> = on.iter().map(|o| o + sb.segment_start_s).collect();
     t.push("onset_s", "s (from segment start)", Col::F64(on));
+    t.push("onset_recording_s", "s (from recording start)", Col::F64N(onr));
     t.push("channel", "", Col::Str(ch));
     for (name, unit, g) in feature_columns() {
         let v: Vec<f64> = sb.feats.iter().flat_map(|row| row.iter().map(g)).collect();

@@ -242,9 +242,8 @@ fn check_bandpower(args: &[String]) -> Result<Value> {
     let seg = Path::new(&args[0]);
     let refj = load_json(Path::new(&args[1]))?;
     let out = PathBuf::from(&args[2]);
-    let (raw, _) = output::read_segment(seg)?;
     let t = Instant::now();
-    let sb = bandpower::segment_bandpower(&raw);
+    let sb = bandpower::segment_bandpower_file(seg)?;
     let secs = t.elapsed().as_secs_f64();
     let pid = seg.file_stem().unwrap().to_string_lossy().split('_').next().unwrap().to_string();
     bandpower::write_bandpower(&out.join(format!("{pid}_bandpower_epochs.parquet")), &out.join(format!("{pid}_bandpower_summary.parquet")), "validation", "light_sleep", &pid, &sb)?;
