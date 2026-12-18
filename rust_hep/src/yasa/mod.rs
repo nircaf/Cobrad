@@ -8,6 +8,7 @@ pub mod models;
 pub mod npcomplex;
 pub mod ops;
 pub mod pocketfft;
+mod pocketfft_cplx;
 pub mod prep;
 pub mod selection;
 

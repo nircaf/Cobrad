@@ -1,7 +1,17 @@
 //! NumPy-faithful reductions (pairwise summation, mean/var/std, median, percentile).
 
-/// numpy's pairwise summation (`pairwise_sum` in umath loops, PW_BLOCKSIZE=128, 8-way unroll).
+/// `np.sum` / `np.add.reduce` of a 1-D float64 array: the reduction runs over buffers of
+/// 8192 elements (NPY_BUFSIZE), each summed pairwise and accumulated into 0.0 in order.
 pub fn np_sum(a: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for chunk in a.chunks(8192) {
+        s += pairwise_sum(chunk);
+    }
+    s
+}
+
+/// numpy's pairwise summation (`pairwise_sum` in umath loops, PW_BLOCKSIZE=128, 8-way unroll).
+pub fn pairwise_sum(a: &[f64]) -> f64 {
     let n = a.len();
     if n < 8 {
         let mut res = 0.0;
@@ -27,7 +37,7 @@ pub fn np_sum(a: &[f64]) -> f64 {
     } else {
         let mut n2 = n / 2;
         n2 -= n2 % 8;
-        np_sum(&a[..n2]) + np_sum(&a[n2..])
+        pairwise_sum(&a[..n2]) + pairwise_sum(&a[n2..])
     }
 }
 

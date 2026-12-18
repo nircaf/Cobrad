@@ -1,6 +1,7 @@
 //! Bit-exact port of pocketfft's real FFT (`rfftp`, C++ header-only version vendored by
-//! scipy.fft / numpy.fft) for lengths whose factors are all in {2, 3, 4, 5} and for which
-//! `pocketfft_r` picks the packed plan (not Bluestein).
+//! scipy.fft / numpy.fft) for every length: `pocketfft_r` plan choice, packed plan with
+//! radf2-5/radb2-5 and the generic radfg/radbg, and the Bluestein path (`fftblue` over the
+//! complex `cfftp` plan, see `pocketfft_cplx.rs`).
 //!
 //! Reproducing scipy's FFT rounding exactly matters for the YASA features: the FIR-filtered
 //! epochs start/end with samples that are ~0 up to FFT rounding noise (reflect-limited
@@ -15,9 +16,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use super::pocketfft_cplx::{BluePlan, CfftPlan, Cx};
+
 /// value = m * 2^e (m: 64-bit mantissa), divided by n, rounded to an x87 long double (64-bit
 /// mantissa, RNE) and then to double (RNE) -- i.e. `double(ldbl(m*2^e) / ldbl(n))`.
-fn ld_div_to_f64(m: u64, e: i32, n: u64) -> f64 {
+pub(super) fn ld_div_to_f64(m: u64, e: i32, n: u64) -> f64 {
     let num = (m as u128) << 64;
     let q = num / n as u128;
     let r = num % n as u128;
@@ -149,7 +152,7 @@ fn mulpm(c: f64, d: f64, e: f64, f: f64) -> (f64, f64) {
 
 pub struct RfftPlan {
     length: usize,
-    fact: Vec<(usize, usize)>, // (factor, twiddle offset)
+    fact: Vec<(usize, usize, usize)>, // (factor, twiddle offset, tws offset (ip > 5 only))
     mem: Vec<f64>,
 }
 
@@ -235,23 +238,24 @@ pub(crate) fn good_size_cmplx(n: usize) -> usize {
     bestfac
 }
 
+/// `pocketfft_r` plan choice: true when Bluestein is used for this length.
+pub(super) fn use_bluestein(length: usize, real: bool) -> bool {
+    let tmp = if length < 50 { 0 } else { largest_prime_factor(length) };
+    if tmp * tmp <= length {
+        return false;
+    }
+    let comp1 = if real { 0.5 * cost_guess(length) } else { cost_guess(length) };
+    let mut comp2 = 2.0 * cost_guess(good_size_cmplx(2 * length - 1));
+    comp2 *= 1.5;
+    comp2 < comp1
+}
+
 impl RfftPlan {
-    /// None if pocketfft would use Bluestein, or a factor > 5 is needed (radfg not ported).
-    pub fn new(length: usize) -> Option<RfftPlan> {
-        if length == 0 {
-            return None;
-        }
-        let tmp = if length < 50 { 0 } else { largest_prime_factor(length) };
-        if tmp * tmp > length {
-            let comp1 = 0.5 * cost_guess(length);
-            let mut comp2 = 2.0 * cost_guess(good_size_cmplx(2 * length - 1));
-            comp2 *= 1.5;
-            if comp2 < comp1 {
-                return None;
-            }
-        }
+    /// `rfftp(length)` (packed FFTPACK plan, any factorisation).
+    pub fn new(length: usize) -> RfftPlan {
+        assert!(length > 0, "zero-length FFT requested");
         if length == 1 {
-            return Some(RfftPlan { length, fact: vec![], mem: vec![] });
+            return RfftPlan { length, fact: vec![], mem: vec![] };
         }
         // factorize
         let mut fact: Vec<usize> = Vec::new();
@@ -277,9 +281,6 @@ impl RfftPlan {
         if len > 1 {
             fact.push(len);
         }
-        if fact.iter().any(|&f| f > 5) {
-            return None;
-        }
         // twiddles
         let twid = SinCos::new(length);
         let mut mem = Vec::new();
@@ -298,10 +299,27 @@ impl RfftPlan {
                     }
                 }
             }
-            out.push((ip, off));
+            let offs = mem.len();
+            if ip > 5 {
+                mem.resize(offs + 2 * ip, 0.0);
+                let tws = &mut mem[offs..];
+                tws[0] = 1.0;
+                tws[1] = 0.0;
+                let (mut i, mut ic) = (2usize, 2 * ip - 2);
+                while i <= ic {
+                    let t = twid.get(i / 2 * (length / ip));
+                    tws[i] = t.0;
+                    tws[i + 1] = t.1;
+                    tws[ic] = t.0;
+                    tws[ic + 1] = -t.1;
+                    i += 2;
+                    ic -= 2;
+                }
+            }
+            out.push((ip, off, offs));
             l1 *= ip;
         }
-        Some(RfftPlan { length, fact: out, mem })
+        RfftPlan { length, fact: out, mem }
     }
 
     /// `rfftp::exec(c, fct, r2hc)`
@@ -312,40 +330,45 @@ impl RfftPlan {
             return;
         }
         let nf = self.fact.len();
-        let mut ch = vec![0.0f64; length];
+        let mut chv = vec![0.0f64; length];
+        let ch = &mut chv[..];
+        let c = &mut c[..length];
         // p1/p2 ping-pong: `in_c` tells whether the current data lives in c
         let mut in_c = true;
         if r2hc {
             let mut l1 = length;
             for k1 in 0..nf {
                 let k = nf - k1 - 1;
-                let (ip, off) = self.fact[k];
+                let (ip, off, offs) = self.fact[k];
                 let ido = length / l1;
                 l1 /= ip;
                 let wa = &self.mem[off..];
-                let (src, dst): (&[f64], &mut [f64]) = if in_c { (&*c, &mut ch[..]) } else { (&ch[..], &mut *c) };
+                let (src, dst): (&mut [f64], &mut [f64]) = if in_c { (&mut *c, &mut *ch) } else { (&mut *ch, &mut *c) };
                 match ip {
                     4 => radf4(ido, l1, src, dst, wa),
                     2 => radf2(ido, l1, src, dst, wa),
                     3 => radf3(ido, l1, src, dst, wa),
                     5 => radf5(ido, l1, src, dst, wa),
-                    _ => unreachable!(),
+                    _ => {
+                        radfg(ido, ip, l1, src, dst, wa, &self.mem[offs..offs + 2 * ip]);
+                        in_c = !in_c;
+                    }
                 }
                 in_c = !in_c;
             }
         } else {
             let mut l1 = 1;
             for k in 0..nf {
-                let (ip, off) = self.fact[k];
+                let (ip, off, offs) = self.fact[k];
                 let ido = length / (ip * l1);
                 let wa = &self.mem[off..];
-                let (src, dst): (&[f64], &mut [f64]) = if in_c { (&*c, &mut ch[..]) } else { (&ch[..], &mut *c) };
+                let (src, dst): (&mut [f64], &mut [f64]) = if in_c { (&mut *c, &mut *ch) } else { (&mut *ch, &mut *c) };
                 match ip {
                     4 => radb4(ido, l1, src, dst, wa),
                     2 => radb2(ido, l1, src, dst, wa),
                     3 => radb3(ido, l1, src, dst, wa),
                     5 => radb5(ido, l1, src, dst, wa),
-                    _ => unreachable!(),
+                    _ => radbg(ido, ip, l1, src, dst, wa, &self.mem[offs..offs + 2 * ip]),
                 }
                 in_c = !in_c;
                 l1 *= ip;
@@ -358,11 +381,383 @@ impl RfftPlan {
                     c[i] = fct * ch[i];
                 }
             } else {
-                c[..length].copy_from_slice(&ch);
+                c.copy_from_slice(ch);
             }
         } else if fct != 1.0 {
-            for v in c[..length].iter_mut() {
+            for v in c.iter_mut() {
                 *v *= fct;
+            }
+        }
+    }
+}
+
+/// generic odd-factor forward pass (`rfftp::radfg`); result ends up in `cc`.
+fn radfg(ido: usize, ip: usize, l1: usize, cc: &mut [f64], ch: &mut [f64], wa: &[f64], csarr: &[f64]) {
+    let cdim = ip;
+    let ipph = (ip + 1) / 2;
+    let idl1 = ido * l1;
+    let cci = |a: usize, b: usize, c: usize| a + ido * (b + cdim * c);
+    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
+    let c1i = chi;
+    let c2i = |a: usize, b: usize| a + idl1 * b;
+
+    if ido > 1 {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            let is = (j - 1) * (ido - 1);
+            let is2 = (jc - 1) * (ido - 1);
+            for k in 0..l1 {
+                let mut idij = is;
+                let mut idij2 = is2;
+                let mut i = 1;
+                while i + 2 <= ido {
+                    let t1 = cc[c1i(i, k, j)];
+                    let t2 = cc[c1i(i + 1, k, j)];
+                    let t3 = cc[c1i(i, k, jc)];
+                    let t4 = cc[c1i(i + 1, k, jc)];
+                    let x1 = wa[idij] * t1 + wa[idij + 1] * t2;
+                    let x2 = wa[idij] * t2 - wa[idij + 1] * t1;
+                    let x3 = wa[idij2] * t3 + wa[idij2 + 1] * t4;
+                    let x4 = wa[idij2] * t4 - wa[idij2 + 1] * t3;
+                    cc[c1i(i, k, j)] = x3 + x1;
+                    cc[c1i(i + 1, k, jc)] = x3 - x1;
+                    cc[c1i(i + 1, k, j)] = x2 + x4;
+                    cc[c1i(i, k, jc)] = x2 - x4;
+                    idij += 2;
+                    idij2 += 2;
+                    i += 2;
+                }
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+
+    {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            for k in 0..l1 {
+                // MPINPLACE(a=C1(0,k,jc), b=C1(0,k,j))
+                let t = cc[c1i(0, k, jc)];
+                let b = cc[c1i(0, k, j)];
+                cc[c1i(0, k, jc)] = t - b;
+                cc[c1i(0, k, j)] = t + b;
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+
+    {
+        let mut l = 1;
+        let mut lc = ip - 1;
+        while l < ipph {
+            for ik in 0..idl1 {
+                ch[c2i(ik, l)] = cc[c2i(ik, 0)] + csarr[2 * l] * cc[c2i(ik, 1)] + csarr[4 * l] * cc[c2i(ik, 2)];
+                ch[c2i(ik, lc)] = csarr[2 * l + 1] * cc[c2i(ik, ip - 1)] + csarr[4 * l + 1] * cc[c2i(ik, ip - 2)];
+            }
+            let mut iang = 2 * l;
+            let mut j = 3;
+            let mut jc = ip - 3;
+            while j + 3 < ipph {
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar1, ai1) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar2, ai2) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar3, ai3) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar4, ai4) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    let s = ar1 * cc[c2i(ik, j)] + ar2 * cc[c2i(ik, j + 1)] + ar3 * cc[c2i(ik, j + 2)] + ar4 * cc[c2i(ik, j + 3)];
+                    ch[c2i(ik, l)] += s;
+                    let s = ai1 * cc[c2i(ik, jc)] + ai2 * cc[c2i(ik, jc - 1)] + ai3 * cc[c2i(ik, jc - 2)] + ai4 * cc[c2i(ik, jc - 3)];
+                    ch[c2i(ik, lc)] += s;
+                }
+                j += 4;
+                jc -= 4;
+            }
+            while j + 1 < ipph {
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar1, ai1) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar2, ai2) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    let s = ar1 * cc[c2i(ik, j)] + ar2 * cc[c2i(ik, j + 1)];
+                    ch[c2i(ik, l)] += s;
+                    let s = ai1 * cc[c2i(ik, jc)] + ai2 * cc[c2i(ik, jc - 1)];
+                    ch[c2i(ik, lc)] += s;
+                }
+                j += 2;
+                jc -= 2;
+            }
+            while j < ipph {
+                iang += l;
+                if iang >= ip {
+                    iang -= ip;
+                }
+                let (ar, ai) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    ch[c2i(ik, l)] += ar * cc[c2i(ik, j)];
+                    ch[c2i(ik, lc)] += ai * cc[c2i(ik, jc)];
+                }
+                j += 1;
+                jc -= 1;
+            }
+            l += 1;
+            lc -= 1;
+        }
+    }
+    for ik in 0..idl1 {
+        ch[c2i(ik, 0)] = cc[c2i(ik, 0)];
+    }
+    for j in 1..ipph {
+        for ik in 0..idl1 {
+            ch[c2i(ik, 0)] += cc[c2i(ik, j)];
+        }
+    }
+
+    for k in 0..l1 {
+        for i in 0..ido {
+            cc[cci(i, 0, k)] = ch[chi(i, k, 0)];
+        }
+    }
+    {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            let j2 = 2 * j - 1;
+            for k in 0..l1 {
+                cc[cci(ido - 1, j2, k)] = ch[chi(0, k, j)];
+                cc[cci(0, j2 + 1, k)] = ch[chi(0, k, jc)];
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+    if ido == 1 {
+        return;
+    }
+    let mut j = 1;
+    let mut jc = ip - 1;
+    while j < ipph {
+        let j2 = 2 * j - 1;
+        for k in 0..l1 {
+            let mut i = 1;
+            let mut ic = ido - 3;
+            while i + 2 <= ido {
+                cc[cci(i, j2 + 1, k)] = ch[chi(i, k, j)] + ch[chi(i, k, jc)];
+                cc[cci(ic, j2, k)] = ch[chi(i, k, j)] - ch[chi(i, k, jc)];
+                cc[cci(i + 1, j2 + 1, k)] = ch[chi(i + 1, k, j)] + ch[chi(i + 1, k, jc)];
+                cc[cci(ic + 1, j2, k)] = ch[chi(i + 1, k, jc)] - ch[chi(i + 1, k, j)];
+                i += 2;
+                ic = ic.wrapping_sub(2);
+            }
+        }
+        j += 1;
+        jc -= 1;
+    }
+}
+
+/// generic odd-factor backward pass (`rfftp::radbg`); result ends up in `ch`.
+fn radbg(ido: usize, ip: usize, l1: usize, cc: &mut [f64], ch: &mut [f64], wa: &[f64], csarr: &[f64]) {
+    let cdim = ip;
+    let ipph = (ip + 1) / 2;
+    let idl1 = ido * l1;
+    let cci = |a: usize, b: usize, c: usize| a + ido * (b + cdim * c);
+    let chi = |a: usize, b: usize, c: usize| a + ido * (b + l1 * c);
+    let c1i = chi;
+    let c2i = |a: usize, b: usize| a + idl1 * b;
+
+    for k in 0..l1 {
+        for i in 0..ido {
+            ch[chi(i, k, 0)] = cc[cci(i, 0, k)];
+        }
+    }
+    {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            let j2 = 2 * j - 1;
+            for k in 0..l1 {
+                ch[chi(0, k, j)] = 2.0 * cc[cci(ido - 1, j2, k)];
+                ch[chi(0, k, jc)] = 2.0 * cc[cci(0, j2 + 1, k)];
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+    if ido != 1 {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            let j2 = 2 * j - 1;
+            for k in 0..l1 {
+                let mut i = 1;
+                let mut ic = ido - 3;
+                while i + 2 <= ido {
+                    ch[chi(i, k, j)] = cc[cci(i, j2 + 1, k)] + cc[cci(ic, j2, k)];
+                    ch[chi(i, k, jc)] = cc[cci(i, j2 + 1, k)] - cc[cci(ic, j2, k)];
+                    ch[chi(i + 1, k, j)] = cc[cci(i + 1, j2 + 1, k)] - cc[cci(ic + 1, j2, k)];
+                    ch[chi(i + 1, k, jc)] = cc[cci(i + 1, j2 + 1, k)] + cc[cci(ic + 1, j2, k)];
+                    i += 2;
+                    ic = ic.wrapping_sub(2);
+                }
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+    {
+        let mut l = 1;
+        let mut lc = ip - 1;
+        while l < ipph {
+            for ik in 0..idl1 {
+                cc[c2i(ik, l)] = ch[c2i(ik, 0)] + csarr[2 * l] * ch[c2i(ik, 1)] + csarr[4 * l] * ch[c2i(ik, 2)];
+                cc[c2i(ik, lc)] = csarr[2 * l + 1] * ch[c2i(ik, ip - 1)] + csarr[4 * l + 1] * ch[c2i(ik, ip - 2)];
+            }
+            let mut iang = 2 * l;
+            let mut j = 3;
+            let mut jc = ip - 3;
+            while j + 3 < ipph {
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar1, ai1) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar2, ai2) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar3, ai3) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar4, ai4) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    let s = ar1 * ch[c2i(ik, j)] + ar2 * ch[c2i(ik, j + 1)] + ar3 * ch[c2i(ik, j + 2)] + ar4 * ch[c2i(ik, j + 3)];
+                    cc[c2i(ik, l)] += s;
+                    let s = ai1 * ch[c2i(ik, jc)] + ai2 * ch[c2i(ik, jc - 1)] + ai3 * ch[c2i(ik, jc - 2)] + ai4 * ch[c2i(ik, jc - 3)];
+                    cc[c2i(ik, lc)] += s;
+                }
+                j += 4;
+                jc -= 4;
+            }
+            while j + 1 < ipph {
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar1, ai1) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (ar2, ai2) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    let s = ar1 * ch[c2i(ik, j)] + ar2 * ch[c2i(ik, j + 1)];
+                    cc[c2i(ik, l)] += s;
+                    let s = ai1 * ch[c2i(ik, jc)] + ai2 * ch[c2i(ik, jc - 1)];
+                    cc[c2i(ik, lc)] += s;
+                }
+                j += 2;
+                jc -= 2;
+            }
+            while j < ipph {
+                iang += l;
+                if iang > ip {
+                    iang -= ip;
+                }
+                let (war, wai) = (csarr[2 * iang], csarr[2 * iang + 1]);
+                for ik in 0..idl1 {
+                    cc[c2i(ik, l)] += war * ch[c2i(ik, j)];
+                    cc[c2i(ik, lc)] += wai * ch[c2i(ik, jc)];
+                }
+                j += 1;
+                jc -= 1;
+            }
+            l += 1;
+            lc -= 1;
+        }
+    }
+    for j in 1..ipph {
+        for ik in 0..idl1 {
+            ch[c2i(ik, 0)] += ch[c2i(ik, j)];
+        }
+    }
+    {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            for k in 0..l1 {
+                let a = cc[c1i(0, k, j)];
+                let b = cc[c1i(0, k, jc)];
+                ch[chi(0, k, jc)] = a + b;
+                ch[chi(0, k, j)] = a - b;
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+    if ido == 1 {
+        return;
+    }
+    {
+        let mut j = 1;
+        let mut jc = ip - 1;
+        while j < ipph {
+            for k in 0..l1 {
+                let mut i = 1;
+                while i + 2 <= ido {
+                    ch[chi(i, k, j)] = cc[c1i(i, k, j)] - cc[c1i(i + 1, k, jc)];
+                    ch[chi(i, k, jc)] = cc[c1i(i, k, j)] + cc[c1i(i + 1, k, jc)];
+                    ch[chi(i + 1, k, j)] = cc[c1i(i + 1, k, j)] + cc[c1i(i, k, jc)];
+                    ch[chi(i + 1, k, jc)] = cc[c1i(i + 1, k, j)] - cc[c1i(i, k, jc)];
+                    i += 2;
+                }
+            }
+            j += 1;
+            jc -= 1;
+        }
+    }
+    for j in 1..ip {
+        let is = (j - 1) * (ido - 1);
+        for k in 0..l1 {
+            let mut idij = is;
+            let mut i = 1;
+            while i + 2 <= ido {
+                let t1 = ch[chi(i, k, j)];
+                let t2 = ch[chi(i + 1, k, j)];
+                ch[chi(i, k, j)] = wa[idij] * t1 - wa[idij + 1] * t2;
+                ch[chi(i + 1, k, j)] = wa[idij] * t2 + wa[idij + 1] * t1;
+                idij += 2;
+                i += 2;
             }
         }
     }
@@ -759,17 +1154,98 @@ fn radb5(ido: usize, l1: usize, cc: &[f64], ch: &mut [f64], wa: &[f64]) {
     }
 }
 
+/// `pocketfft_r<double>`: packed FFTPACK plan or Bluestein, chosen exactly like pocketfft.
+pub(super) enum RPlan {
+    Packed(RfftPlan),
+    Blue(BluePlan),
+}
+
+impl RPlan {
+    pub fn new(n: usize) -> RPlan {
+        if use_bluestein(n, true) {
+            RPlan::Blue(BluePlan::new(n))
+        } else {
+            RPlan::Packed(RfftPlan::new(n))
+        }
+    }
+    pub fn exec(&self, c: &mut [f64], fct: f64, r2hc: bool) {
+        match self {
+            RPlan::Packed(p) => p.exec(c, fct, r2hc),
+            RPlan::Blue(p) => p.exec_r(c, fct, r2hc),
+        }
+    }
+}
+
 thread_local! {
-    static PLANS: RefCell<HashMap<usize, Option<Rc<RfftPlan>>>> = RefCell::new(HashMap::new());
+    static PLANS: RefCell<HashMap<usize, Rc<RPlan>>> = RefCell::new(HashMap::new());
 }
 
-fn plan(n: usize) -> Option<Rc<RfftPlan>> {
-    PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| RfftPlan::new(n).map(Rc::new)).clone())
+fn plan(n: usize) -> Rc<RPlan> {
+    PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| Rc::new(RPlan::new(n))).clone())
 }
 
-/// `scipy.fft.rfft(x, n)` exactly; None when this length is not covered (caller falls back).
-pub fn rfft(x: &[f64], n: usize) -> Option<Vec<Complex64>> {
-    let p = plan(n)?;
+/// `pocketfft_c<double>`: packed complex plan or Bluestein.
+enum CPlan {
+    Packed(CfftPlan),
+    Blue(BluePlan),
+}
+
+thread_local! {
+    static CPLANS: RefCell<HashMap<usize, Rc<CPlan>>> = RefCell::new(HashMap::new());
+}
+
+/// Complex FFT exactly as pocketfft's `c2c` (numpy.fft.fft / ifft, scipy.fft.fft / ifft):
+/// `forward` selects the sign, `fct` the normalisation (1.0 for fft, `1/n` for ifft --
+/// pass the same value numpy/scipy would, e.g. `inverse_norm_factor(n)`).
+pub fn cfft(x: &[Complex64], forward: bool, fct: f64) -> Vec<Complex64> {
+    let n = x.len();
+    if n == 0 {
+        return vec![];
+    }
+    let p = CPLANS.with(|p| {
+        p.borrow_mut()
+            .entry(n)
+            .or_insert_with(|| {
+                Rc::new(if use_bluestein(n, false) { CPlan::Blue(BluePlan::new(n)) } else { CPlan::Packed(CfftPlan::new(n)) })
+            })
+            .clone()
+    });
+    let mut c: Vec<Cx> = x.iter().map(|v| Cx::new(v.re, v.im)).collect();
+    match &*p {
+        CPlan::Packed(pl) => pl.exec(&mut c, fct, forward),
+        CPlan::Blue(pl) => pl.exec(&mut c, fct, forward),
+    }
+    c.into_iter().map(|v| Complex64::new(v.r, v.i)).collect()
+}
+
+/// pocketfft's backward normalisation factor `T(1/ldbl_t(n))` (scipy.fft / numpy.fft ifft, irfft).
+pub fn inverse_norm_factor(n: usize) -> f64 {
+    ld_div_to_f64(1u64 << 63, -63, n as u64)
+}
+
+/// Lengths planned so far on this thread with their plan kind (debug aid):
+/// "radix2345" (packed, factors 2-5 only), "generic" (packed with radfg/radbg), "bluestein".
+pub fn planned_lengths() -> Vec<(usize, &'static str)> {
+    let mut v: Vec<(usize, &'static str)> = PLANS.with(|p| {
+        p.borrow()
+            .iter()
+            .map(|(&n, pl)| {
+                let kind = match &**pl {
+                    RPlan::Blue(_) => "bluestein",
+                    RPlan::Packed(r) if r.fact.iter().any(|f| f.0 > 5) => "generic",
+                    RPlan::Packed(_) => "radix2345",
+                };
+                (n, kind)
+            })
+            .collect()
+    });
+    v.sort();
+    v
+}
+
+/// `scipy.fft.rfft(x, n)` exactly (any n >= 1).
+pub fn rfft(x: &[f64], n: usize) -> Vec<Complex64> {
+    let p = plan(n);
     let mut t = vec![0.0f64; n];
     let m = x.len().min(n);
     t[..m].copy_from_slice(&x[..m]);
@@ -784,12 +1260,12 @@ pub fn rfft(x: &[f64], n: usize) -> Option<Vec<Complex64>> {
     if i < n {
         out.push(Complex64::new(t[i], 0.0));
     }
-    Some(out)
+    out
 }
 
-/// `scipy.fft.irfft(X, n)` (norm='backward') exactly; None when not covered.
-pub fn irfft(xf: &[Complex64], n: usize) -> Option<Vec<f64>> {
-    let p = plan(n)?;
+/// `scipy.fft.irfft(X, n)` (norm='backward') exactly (any n >= 1).
+pub fn irfft(xf: &[Complex64], n: usize) -> Vec<f64> {
+    let p = plan(n);
     let nb = n / 2 + 1;
     let get = |k: usize| if k < xf.len() && k < nb { xf[k] } else { Complex64::new(0.0, 0.0) };
     let mut t = vec![0.0f64; n];
@@ -806,9 +1282,8 @@ pub fn irfft(xf: &[Complex64], n: usize) -> Option<Vec<f64>> {
     if i < n {
         t[i] = get(ii).re;
     }
-    let fct = ld_div_to_f64(1u64 << 63, -63, n as u64);
-    p.exec(&mut t, fct, false);
-    Some(t)
+    p.exec(&mut t, inverse_norm_factor(n), false);
+    t
 }
 
 #[cfg(test)]

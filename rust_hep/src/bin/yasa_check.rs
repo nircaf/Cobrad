@@ -110,9 +110,50 @@ fn main() -> Result<()> {
         npy::write_f64(&out.join("h_256_0.1_40.npy"), &h, &[h.len()])?;
         let h = create_filter(512.0, Some(0.5), Some(255.9), 3686400)?;
         npy::write_f64(&out.join("h_512_0.5_255.9.npy"), &h, &[h.len()])?;
+        let h = create_filter(500.0, Some(0.5), Some(249.9), 3600000)?;
+        npy::write_f64(&out.join("h_500_0.5_249.9.npy"), &h, &[h.len()])?;
         let f = raw::arange(50.0, 256.0, 50.0);
         let h = create_notch(512.0, &f, 3686400)?;
         npy::write_f64(&out.join("h_notch512.npy"), &h, &[h.len()])?;
+        return Ok(());
+    }
+    if args.len() == 4 && args[1] == "--probe-cfft" {
+        // complex fft / ifft of IN_re.npy + IN_im.npy -> OUT_{fre,fim,ire,iim}.npy (debug aid)
+        let re = npy::read_f64(Path::new(&format!("{}_re.npy", args[2])))?.0;
+        let im = npy::read_f64(Path::new(&format!("{}_im.npy", args[2])))?.0;
+        let n = re.len();
+        let x: Vec<rustfft::num_complex::Complex64> =
+            re.iter().zip(&im).map(|(&a, &b)| rustfft::num_complex::Complex64::new(a, b)).collect();
+        let f = yasa::pocketfft::cfft(&x, true, 1.0);
+        let i = yasa::pocketfft::cfft(&x, false, yasa::pocketfft::inverse_norm_factor(n));
+        for (tag, v) in [("fre", f.iter().map(|c| c.re).collect::<Vec<_>>()), ("fim", f.iter().map(|c| c.im).collect()),
+                         ("ire", i.iter().map(|c| c.re).collect()), ("iim", i.iter().map(|c| c.im).collect())] {
+            npy::write_f64(Path::new(&format!("{}_{tag}.npy", args[3])), &v, &[n])?;
+        }
+        return Ok(());
+    }
+    if args.len() == 3 && args[1] == "--bench-fft" {
+        // time rfft+irfft of length N: pocketfft port (scipy-exact) vs realfft/rustfft
+        let n: usize = args[2].parse()?;
+        let x: Vec<f64> = (0..n).map(|i| ((i * 7919) % 1000) as f64 / 1000.0 - 0.5).collect();
+        let _ = dsp::fft::irfft(&dsp::fft::rfft(&x, n), n); // plan
+        let t = Instant::now();
+        for _ in 0..3 {
+            let _ = dsp::fft::irfft(&dsp::fft::rfft(&x, n), n);
+        }
+        let tp = t.elapsed() / 3;
+        let mut planner = realfft::RealFftPlanner::<f64>::new();
+        let (f, b) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+        let t = Instant::now();
+        for _ in 0..3 {
+            let mut inp = x.clone();
+            let mut sp = f.make_output_vec();
+            f.process(&mut inp, &mut sp)?;
+            let mut out = b.make_output_vec();
+            let _ = b.process(&mut sp, &mut out);
+        }
+        let tr = t.elapsed() / 3;
+        println!("n={n}: pocketfft port {tp:?}  realfft {tr:?}");
         return Ok(());
     }
     if args.len() == 4 && args[1] == "--probe-fft" {
@@ -142,6 +183,8 @@ fn main() -> Result<()> {
         npy::write_2d(&out.join("p_filter.npy"), &raw.data)?;
         raw.resample(256.0);
         npy::write_2d(&out.join("p_resample.npy"), &raw.data)?;
+        // FFT lengths planned on this (main) thread; worker threads plan their own copies
+        println!("fft plans (main thread): {:?}", yasa::pocketfft::planned_lengths());
         return Ok(());
     }
     if args.len() < 4 {
