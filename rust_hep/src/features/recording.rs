@@ -151,6 +151,8 @@ pub struct RecordingOptions {
     /// `file_path` column value; defaults to the path as given.
     pub file_path_override: Option<String>,
     pub clean: CleanOptions,
+    /// Write the cleaning QC tables (`features/qc/<project>/recordings/<name>_qc_*.parquet`).
+    pub write_qc: bool,
 }
 
 impl Default for RecordingOptions {
@@ -164,6 +166,7 @@ impl Default for RecordingOptions {
             write_windows: true,
             file_path_override: None,
             clean: CleanOptions::default(),
+            write_qc: false,
         }
     }
 }
@@ -200,6 +203,12 @@ fn analyze(raw: Raw, name: &str, project: &str, opts: &RecordingOptions) -> Resu
         None => return Ok(None),
     };
     let t_clean = t0.elapsed().as_secs_f64();
+    if opts.write_qc {
+        let q = crate::features::qc::clean_qc(&rep, cleaned.sfreq, f64::NAN, cleaned.last_time());
+        let d = opts.out_dir.join("features").join("qc").join(project).join("recordings");
+        std::fs::create_dir_all(&d)?;
+        crate::features::qc::write_qc(&d, project, "recording", name, &q)?;
+    }
     let mut cpath = None;
     if opts.write_cleaned {
         let p = opts.out_dir.join("cleaned_segments").join(project).join(format!("{name}.parquet"));

@@ -8,6 +8,7 @@
 //! parquet_results/<project>/<file>[_3600_k].parquet          one feature row (Python schema)
 //! parquet_results/<project>_windows/<name>_{windows,psd}.parquet  per-window MPF / PSWE / PSD
 //! cleaned_segments/<project>/<name>.parquet                  cleaned EEG (output::write_segment)
+//! features/qc/<project>/recordings/<name>_qc_{channels,epochs,summary}.parquet  cleaning QC
 //! <project>.parquet                                          all rows, `parquet_file_name` first
 //! results/<project>_recordings/recordings_status.json        per-file status / timings
 //! ```
@@ -83,6 +84,8 @@ pub fn run(cfg: &RecordingsConfig) -> Result<()> {
         min_duration_sec: cfg.min_duration_sec,
         write_cleaned: cfg.write_cleaned,
         write_windows: cfg.write_windows,
+        write_qc: true,
+        clean: crate::clean::CleanOptions { keep_ar_input: true, ..Default::default() },
         ..Default::default()
     };
     let status: Mutex<BTreeMap<String, serde_json::Value>> = Mutex::new(BTreeMap::new());

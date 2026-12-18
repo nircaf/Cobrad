@@ -129,3 +129,37 @@ python validation/ica_reference.py --pkl SEG.pkl --out ref_dir
 python validation/pickle_to_segment_parquet.py SEG.pkl seg.parquet
 cargo run --bin ica_check -- seg.parquet ref_dir
 ```
+
+## Brain-heart coupling and network features (`src/features/{brain_heart,network,nk}.rs`)
+
+References: `validation/network_reference.py` and `validation/brain_heart_reference.py` (real
+`compute_brain_heart_coupling`, networkx 3.7, neurokit2 0.3.0), compared by
+`src/bin/brain_heart_check.rs {graphs|network|bh}`.
+
+* **networkx ports** (transitivity, global efficiency, degree assortativity, label-propagation modularity): 600/600 random and edge-case graphs give identical values and communities.
+* **`compute_network_features`**: 40 random EEG windows × 5 bands are bit-identical, including zero-variance channels, duplicate channels and NaNs.
+* **`compute_brain_heart_coupling`**: 15 cases, including 250/500 Hz, an inverted ECG, NaN gaps, several EDFs averaged and step 2.5 s. R-peaks, quality masks and every window of every band table are bit-identical. The flat-ECG, no-ECG and no-EEG cases fail or skip the same way as Python.
+* **Not exact:** the only difference is scipy's `lfilter_zi`, which solves an ill-conditioned system with OpenBLAS. It changes the start transient of the cleaned ECG by up to 2e-8 relative, and no output changes. Setting `COBRAD_NUMPY_OPENBLAS=<numpy.libs/libscipy_openblas64_*.so>` loads numpy's own solver and makes it exact.
+* **Speed:** 0.15–0.6 s in Rust vs 44–256 s in Python per patient.
+
+## Whole-recording features (`recordings` subcommand; `src/features/{eeg_features,recording}.rs`)
+
+Reference: `validation/eeg_features_reference.py` (real `edf_cleaning.process_file` and
+`eeg_data_to_features`), compared by `src/bin/features_check.rs {features|edfmeta|recording|fft}`
+and by the `cobrad-hep recordings` CLI.
+
+* **`eeg_data_to_features` on the same cleaned data:** every column (299–460 per row) and every per-window PSD/MPF value is bit-identical, with the same key order and int/float types.
+* **EDF header metadata** (MNE `raw.info` keys, annotations repr, highpass/lowpass, meas_date): identical on all fixtures.
+* **End-to-end from raw EDF** (`cobrad-hep recordings`):
+
+| Recording | Rows | Columns and dtypes | Worst relative diff | Rust | Python |
+|---|---|---|---|---|---|
+| FEAT-001 (25 min, 12 EEG) | 1 | identical (314) | 1.4e-12 (median) | 4.9 s | 67 s |
+| 0345-042 (65 min, 200 Hz, 19 EEG) | 2 chunks | identical (478) | 5.5e-13 (skewness) | 38 s | 494 s |
+| SYN-001 (>60 min) | 2 chunks | identical (317) | 5.9e-12 (kurtosis) | 31 s | 388 s |
+
+  The remaining differences come from the 1e-15 cleaning differences propagating through higher moments. Channel means of zero-mean cleaned EEG are rounding noise, so they are scored relative to the channel standard deviation (worst 2.5e-16).
+
+## Research tables written by the pipeline
+
+Validated per family in `RESEARCH_FEATURES.md` (`src/bin/research_check.rs` against neurokit2 / yasa / antropy). Running them inside `cobrad-hep run` leaves the stage outputs unchanged: SYN light_sleep segment max_rel 1.63e-15, HEP 4.75e-15, identical decisions.

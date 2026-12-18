@@ -11,7 +11,39 @@ key-value metadata (`pyarrow.parquet.read_metadata(path).metadata`).
 | Band power | cleaned segment (`output::read_segment`) | `bandpower::segment_bandpower(&Raw)`, `segment_bandpower_file(path)`, `epoch_features` | `epochs_table`, `summary_table`, `write_bandpower` |
 | Cleaning QC | `clean::CleanReport` (`clean_mne_raw_with`, `keep_intermediates: true` for the AutoReject votes) | `qc::clean_qc(&report, 256.0, original_s, cleaned_s)` | `channels_table`, `epochs_table`, `summary_table`, `write_qc` |
 
+| Brain-heart coupling | cleaned segments (all of the patient's), ECG | `brain_heart::compute_brain_heart_coupling(&[Raw], pid, step_sec)`, `network::compute_network_features` | `write_results` (one table per band) |
+| Whole-recording features | EDF (`recordings` subcommand) | `recording::process_recording`, `eeg_features::eeg_data_to_features` | `write_row_parquet`, `write_window_tables` |
+| ICA | cleaned segment (`--ica`) | `ica::process_patient_ica_detailed` -> `IcaReport` | `research::write_ica_features` |
+
 All tables start with `project, stage, patient_id`.
+
+## How the pipeline writes them (`src/research.rs`)
+
+`cobrad-hep run` writes every family per patient as it finishes (pass `--skip-features` to turn
+this off) and keeps one row of scalar summaries per patient in
+`results/<project>_<stage>/research_rows.json`. From that it rewrites
+`results/<project>_<stage>/research_table.parquet` and `.csv` after every patient: one row per
+patient with the run summary columns followed by
+
+| Prefix | Content |
+|---|---|
+| `sleep_*` | `yasa.sleep_statistics` of the chosen electrode's smoothed hypnogram |
+| `qc_*` | cleaning QC summary (bad channels, AutoReject epochs, % rejected) |
+| `eeg_*` | channel mean of the per-channel epoch means of the band-power / spectral features |
+| `hrv_*`, `HRV_*` | neurokit2 HRV indices of the HEP R-peaks |
+| `bhc_<band>_*` | mean over windows of the brain-heart coupling table (and its number of windows) |
+| `ica_*` | ICA summary (components, iterations, excluded) with `--ica` |
+
+Hypnogram, sleep statistics and QC need the staging and cleaning reports, which exist only when a
+segment is computed in the run. A resumed run that loads a saved segment keeps the values stored in
+`research_rows.json` and recomputes the others. The dashboard has a "Research features" section that
+shows these scalars by family.
+
+Python quirks the ports keep (see `VALIDATION.md`): in `compute_brain_heart_coupling` the
+`Modularity` and `Assortativity` columns are swapped (tuple-unpacking order). `eeg_data_to_features`
+never produces connectivity columns (`spectral_connectivity` is bound to the `SpectralConnectivity`
+class and always raises). The ICA worker's ICLabel exclusion never matches, because
+`mne_icalabel` labels are 'muscle artifact', 'eye blink', ..., not 'muscle', 'eye', ...
 
 ## Schemas
 

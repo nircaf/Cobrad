@@ -8,6 +8,10 @@ Parquet tables plus a self-contained HTML dashboard. It ports the following Pyth
 | `HEP_parquet_generation.process_patients_n1_stage_hep` (EDF read, line-noise detection, notch, band-pass, 256 Hz resample, `rename_channels`, ECG/EEG checks, EOG/EMG choice, YASA staging over Cz/C3/C4, streak selection, crop) | `src/pipeline.rs`, `src/edf.rs`, `src/channels.rs`, `src/yasa/` |
 | `edf_cleaning.clean_mne_raw` (PyPREP NoisyChannels, interpolation, PrepPipeline, AutoReject) | `src/clean/` |
 | `6_hep_group_comparison._process_patient_worker` (ECG cleaning, R-peaks, HEP and ECG-HEP averages, polarity flip) | `src/hep/` |
+| `6_hep_group_comparison._process_patient_worker(apply_ica=True)` / `_apply_ica_ecg_removal` (picard ICA, `find_bads_ecg`, ICLabel) | `src/ica/` (`--ica`) |
+| `compute_brain_heart_coupling`, `compute_network_features` (networkx metrics, neurokit2 `ecg_process`) | `src/features/{brain_heart,network,nk}.rs` |
+| `edf_cleaning.eeg_edf_cleaning_pipeline` / `process_file` (60-minute chunks, `clean_mne_raw`, `utils.eeg_utils.eeg_data_to_features`) | `src/recordings.rs`, `src/features/{recording,eeg_features}.rs` (`recordings` subcommand) |
+| Research tables (new): neurokit2 HRV, YASA hypnogram + `sleep_statistics`, per-epoch `yasa.bandpower` / antropy features, cleaning QC, cohort table | `src/features/{hrv,hypnogram,bandpower,qc}.rs`, `src/research.rs` |
 | `HEP_parquet_generation_dashboard.py` | `src/dashboard.rs` (static HTML) |
 | `RunStatusTracker`, log format, `clean_duplicate_pickles` | `src/tracker.rs`, `src/logging.rs`, `src/pipeline.rs` |
 
@@ -27,13 +31,20 @@ cargo build --release          # binary: target/release/cobrad-hep
 cobrad-hep run EDF_Format/Berkeley_data -o rust_hep_output --stage light_sleep
 cobrad-hep run a.edf b.edf -o out --stage N3,R,W,light_sleep --jobs 2
 
+# also compute the ICA variant of the HEP (slower: picard ICA per patient)
+cobrad-hep run EDF_Format/Berkeley_data -o out --stage light_sleep --ica
+
+# whole-recording cleaning + feature extraction (edf_cleaning.py): one row per file / 60-min chunk
+cobrad-hep recordings EDF_Format/Berkeley_data -o out --jobs 4
+
 # rebuild the dashboard from existing results
 cobrad-hep dashboard -o rust_hep_output --refresh 60
 ```
 
 The options match the Python CLI: `--step-sec`, `--n1-duration-min`, `--rerun-failed`, `--reverse`,
 `--patient-ids-file`, `--excluded-csv`, and the `HEP_MINIMUM_USABLE_STREAK_EPOCHS` environment variable. Additions:
-`--jobs` (patients processed at once), `--skip-hep`, `--no-dashboard` and `--rename-upper`.
+`--jobs` (patients processed at once), `--skip-hep`, `--skip-features` (no research tables), `--ica`,
+`--no-dashboard` and `--rename-upper`.
 Patient IDs always come from the upper-cased file names, as in Python. Files are only renamed
 on disk when you pass `--rename-upper`.
 
@@ -50,9 +61,43 @@ out/
   results/<project>_<stage>/summary.parquet|json                 one row per patient (status, reason, electrode,
                                                                  segment, R-peak stats, flipped channels, timings)
   results/<project>_<stage>/hep_all.parquet                      every patient's HEP in one table
+  results/<project>_<stage>/research_table.parquet|csv           ONE ROW PER PATIENT: summary columns + every scalar
+                                                                 feature below (sleep_*, qc_*, eeg_*, HRV_*, bhc_*, ica_*)
+  hep_ica/<project>/<stage>/<pid>.parquet                        HEP after ICA ECG-component removal (--ica)
+  features/hypnogram/<project>/<stage>/<pid>_hypnogram.parquet   per 30 s epoch and candidate electrode: YASA stage,
+                                                                 bridged/smoothed stage, 5 class probabilities, confidence
+  features/sleep_stats/<project>/<stage>/<pid>_sleep_stats.parquet  yasa.sleep_statistics (TIB, TST, SE, latencies, %stage)
+  features/qc/<project>/<stage>/<pid>_qc_{channels,epochs,summary}.parquet  cleaning QC: bad channels and why
+                                                                 (RANSAC / deviation / correlation / flat ...), AutoReject
+                                                                 votes and bad epochs, % rejected, snipped seconds
+  features/bandpower/<project>/<stage>/<pid>_bandpower_{epochs,summary}.parquet  per epoch x channel: abs/rel band power
+                                                                 (delta..gamma), total power, spectral entropy, Hjorth,
+                                                                 aperiodic 1/f slope/offset
+  features/hrv/<project>/<stage>/<pid>_{hrv,beats}.parquet       neurokit2 HRV (time, frequency, non-linear; 90+ indices),
+                                                                 beat table (R-peak sample/time, RR interval)
+  features/brain_heart/<project>_<stage>/<pid>_<stage>_results_<band>.parquet  compute_brain_heart_coupling per
+                                                                 15 s window: graph efficiency/clustering/modularity/
+                                                                 assortativity + vagal SD1 / sympathetic SD2
+  features/ica/<project>/<stage>/<pid>_ica_components.parquet    ICA components: ECG score, ICLabel label + probabilities,
+                                                                 excluded flag (--ica)
   logs/hep_parquet_generation.log, logs/run_<project>_stage_<stage>_<ts>.log   Python log format and messages
   dashboard.html
 ```
+
+Recordings mode (`cobrad-hep recordings`, port of `edf_cleaning.py`):
+
+```
+out/
+  parquet_results/<project>/<file>.edf[_3600_k].parquet          eeg_data_to_features row, same columns/dtypes as Python
+                                                                 (read by 5_streamlit_view.py)
+  parquet_results/<project>_windows/<name>_{windows,psd}.parquet  per 5 s window: MPF, dominant frequency, PSWE flag; PSD
+  cleaned_segments/<project>/<name>.parquet                      cleaned EEG (same format as segments/)
+  features/qc/<project>/recordings/<name>_qc_*.parquet           cleaning QC
+  <project>.parquet                                              all rows combined, parquet_file_name first (as Python)
+  results/<project>_recordings/recordings_status.json            per-file status and timings
+```
+
+See `RESEARCH_FEATURES.md` for column-level schemas and units.
 
 The pipeline restarts where it left off, like the Python version. Patients the tracker marks as
 done are skipped. Existing segment files are loaded instead of re-reading the EDF. Duplicate
