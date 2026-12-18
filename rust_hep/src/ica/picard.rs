@@ -113,33 +113,95 @@ pub fn sym_decorrelation(w: &Mat) -> Mat {
     matmul(&m, w)
 }
 
-/// Y_new = A Y (A k x k, Y k x T row-major) with the loss sums of `_loss` (per row:
-/// sum log_lik(y), sum y^2) computed on the fly.
-fn transform_with_sums(a: &Mat, y: &[f64], k: usize, t: usize, out: &mut [f64]) -> (Vec<f64>, Vec<f64>) {
+/// Sum of a slice with 4 interleaved accumulators (vectorisable; deterministic).
+#[inline]
+fn lane_sum4(acc: [f64; 4]) -> f64 {
+    (acc[0] + acc[1]) + (acc[2] + acc[3])
+}
+
+#[inline]
+fn dot4(a: &[f64], b: &[f64]) -> f64 {
+    let mut acc = [0.0; 4];
+    let n = a.len();
+    let m = n - n % 4;
+    let mut s = 0;
+    while s < m {
+        for l in 0..4 {
+            acc[l] += a[s + l] * b[s + l];
+        }
+        s += 4;
+    }
+    let mut r = lane_sum4(acc);
+    while s < n {
+        r += a[s] * b[s];
+        s += 1;
+    }
+    r
+}
+
+#[inline]
+fn sum4(a: &[f64]) -> f64 {
+    let mut acc = [0.0; 4];
+    let n = a.len();
+    let m = n - n % 4;
+    let mut s = 0;
+    while s < m {
+        for l in 0..4 {
+            acc[l] += a[s + l];
+        }
+        s += 4;
+    }
+    let mut r = lane_sum4(acc);
+    while s < n {
+        r += a[s];
+        s += 1;
+    }
+    r
+}
+
+/// For one row chunk: em = expm1(-2|y|) (cached for the next score evaluation), and the loss
+/// sums `sum(|y| + log1p(exp(-2|y|)))` (Tanh.log_lik, alpha=1) and `sum(y^2)`.
+#[inline]
+fn row_loss(y: &[f64], em: &mut [f64]) -> (f64, f64) {
+    let mut ll = 0.0;
+    for (v, e) in y.iter().zip(em.iter_mut()) {
+        let av = v.abs();
+        let m = (-2.0 * av).exp_m1();
+        *e = m;
+        ll += av + (1.0 + m).ln_1p();
+    }
+    (ll, dot4(y, y))
+}
+
+/// Y_new = A Y (A k x k, Y k x T row-major) with the loss sums of `_loss` per row and the
+/// expm1 cache of Y_new.
+fn transform_with_sums(a: &Mat, y: &[f64], k: usize, t: usize, out: &mut [f64], em_out: &mut [f64]) -> (Vec<f64>, Vec<f64>) {
     let n_chunks = (t + CHUNK - 1) / CHUNK;
-    // out is k x T row-major; process chunks independently.
     let out_ptr = out.as_mut_ptr() as usize;
+    let em_ptr = em_out.as_mut_ptr() as usize;
     let partial: Vec<(Vec<f64>, Vec<f64>)> = (0..n_chunks)
         .into_par_iter()
         .map(|c| {
             let lo = c * CHUNK;
             let hi = (lo + CHUNK).min(t);
+            let n = hi - lo;
             let mut ll = vec![0.0; k];
             let mut sq = vec![0.0; k];
-            let out = out_ptr as *mut f64;
             for i in 0..k {
-                let row = &a[i];
-                for s in lo..hi {
-                    let mut v = 0.0;
-                    for l in 0..k {
-                        v += row[l] * y[l * t + s];
+                // SAFETY: rows i, samples lo..hi are written by this chunk only.
+                let row = unsafe { std::slice::from_raw_parts_mut((out_ptr as *mut f64).add(i * t + lo), n) };
+                let emr = unsafe { std::slice::from_raw_parts_mut((em_ptr as *mut f64).add(i * t + lo), n) };
+                row.iter_mut().for_each(|v| *v = 0.0);
+                for l in 0..k {
+                    let al = a[i][l];
+                    let yl = &y[l * t + lo..l * t + hi];
+                    for (o, &v) in row.iter_mut().zip(yl) {
+                        *o += al * v;
                     }
-                    // SAFETY: each (i, s) is written by exactly one chunk.
-                    unsafe { *out.add(i * t + s) = v };
-                    let av = v.abs();
-                    ll[i] += av + (-2.0 * av).exp().ln_1p();
-                    sq[i] += v * v;
                 }
+                let (a1, a2) = row_loss(row, emr);
+                ll[i] = a1;
+                sq[i] = a2;
             }
             (ll, sq)
         })
@@ -155,9 +217,10 @@ fn transform_with_sums(a: &Mat, y: &[f64], k: usize, t: usize, out: &mut [f64]) 
     (ll, sq)
 }
 
-/// Loss sums of the current Y without transforming.
-fn loss_sums(y: &[f64], k: usize, t: usize) -> (Vec<f64>, Vec<f64>) {
+/// Loss sums of the current Y (fills the expm1 cache).
+fn loss_sums(y: &[f64], k: usize, t: usize, em_out: &mut [f64]) -> (Vec<f64>, Vec<f64>) {
     let n_chunks = (t + CHUNK - 1) / CHUNK;
+    let em_ptr = em_out.as_mut_ptr() as usize;
     let partial: Vec<(Vec<f64>, Vec<f64>)> = (0..n_chunks)
         .into_par_iter()
         .map(|c| {
@@ -166,12 +229,11 @@ fn loss_sums(y: &[f64], k: usize, t: usize) -> (Vec<f64>, Vec<f64>) {
             let mut ll = vec![0.0; k];
             let mut sq = vec![0.0; k];
             for i in 0..k {
-                for s in lo..hi {
-                    let v = y[i * t + s];
-                    let av = v.abs();
-                    ll[i] += av + (-2.0 * av).exp().ln_1p();
-                    sq[i] += v * v;
-                }
+                // SAFETY: disjoint per chunk.
+                let emr = unsafe { std::slice::from_raw_parts_mut((em_ptr as *mut f64).add(i * t + lo), hi - lo) };
+                let (a1, a2) = row_loss(&y[i * t + lo..i * t + hi], emr);
+                ll[i] = a1;
+                sq[i] = a2;
             }
             (ll, sq)
         })
@@ -197,8 +259,9 @@ fn loss_from(w: &Mat, ll: &[f64], sq: &[f64], signs: &[f64], t: usize) -> f64 {
     loss
 }
 
-/// Per-iteration statistics: G = psi Y^T, H = psi' (Y^2)^T, sum psi', sum Y^2 (all unnormalised).
-fn score_stats(y: &[f64], k: usize, t: usize) -> (Mat, Mat, Vec<f64>, Vec<f64>) {
+/// Per-iteration statistics: G = psi Y^T, H = psi' (Y^2)^T, sum psi', sum Y^2 (all unnormalised),
+/// with psi = tanh(y) = sign(y) * (-em) / (2 + em) from the expm1 cache em = expm1(-2|y|).
+fn score_stats(y: &[f64], em: &[f64], k: usize, t: usize) -> (Mat, Mat, Vec<f64>, Vec<f64>) {
     let n_chunks = (t + CHUNK - 1) / CHUNK;
     let partial: Vec<(Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>)> = (0..n_chunks)
         .into_par_iter()
@@ -215,35 +278,24 @@ fn score_stats(y: &[f64], k: usize, t: usize) -> (Mat, Mat, Vec<f64>, Vec<f64>) 
             let mut ysq: Vec<Vec<f64>> = vec![vec![0.0; n]; k];
             for j in 0..k {
                 let yj = &y[j * t + lo..j * t + hi];
-                let mut acc = 0.0;
                 for s in 0..n {
-                    let v = yj[s] * yj[s];
-                    ysq[j][s] = v;
-                    acc += v;
+                    ysq[j][s] = yj[s] * yj[s];
                 }
-                ysq_sum[j] = acc;
+                ysq_sum[j] = sum4(&ysq[j]);
             }
             for i in 0..k {
                 let yi = &y[i * t + lo..i * t + hi];
-                let mut acc = 0.0;
+                let ei = &em[i * t + lo..i * t + hi];
                 for s in 0..n {
-                    let p = yi[s].tanh();
+                    let m = ei[s];
+                    let p = (-m / (2.0 + m)).copysign(yi[s]);
                     psi[s] = p;
-                    let d = 1.0 - p * p;
-                    psid[s] = d;
-                    acc += d;
+                    psid[s] = 1.0 - p * p;
                 }
-                psid_sum[i] = acc;
+                psid_sum[i] = sum4(&psid);
                 for j in 0..k {
-                    let yj = &y[j * t + lo..j * t + hi];
-                    let ysqj = &ysq[j];
-                    let (mut ga, mut ha) = (0.0, 0.0);
-                    for s in 0..n {
-                        ga += psi[s] * yj[s];
-                        ha += psid[s] * ysqj[s];
-                    }
-                    g[i * k + j] = ga;
-                    h[i * k + j] = ha;
+                    g[i * k + j] = dot4(&psi, &y[j * t + lo..j * t + hi]);
+                    h[i * k + j] = dot4(&psid, &ysq[j]);
                 }
             }
             (g, h, psid_sum, ysq_sum)
@@ -342,6 +394,8 @@ struct LineSearch {
 fn line_search(
     y: &[f64],
     y_new: &mut [f64],
+    em: &mut [f64],
+    em_new: &mut [f64],
     w: &Mat,
     direction: &Mat,
     signs: &[f64],
@@ -353,7 +407,7 @@ fn line_search(
     let current_loss = match current_loss {
         Some(l) => l,
         None => {
-            let (ll, sq) = loss_sums(y, k, t);
+            let (ll, sq) = loss_sums(y, k, t, em);
             loss_from(w, &ll, &sq, signs, t)
         }
     };
@@ -365,7 +419,7 @@ fn line_search(
                 transform[i][j] += alpha * direction[i][j];
             }
         }
-        let (ll, sq) = transform_with_sums(&transform, y, k, t, y_new);
+        let (ll, sq) = transform_with_sums(&transform, y, k, t, y_new, em_new);
         let w_new = matmul(&transform, w);
         let new_loss = loss_from(&w_new, &ll, &sq, signs, t);
         if new_loss.is_finite() && new_loss < current_loss {
@@ -393,6 +447,9 @@ fn core_picard(
     let tf = t as f64;
     let mut w = eye(k);
     let mut y_new = vec![0.0; k * t];
+    let mut em = vec![0.0; k * t];
+    let mut em_new = vec![0.0; k * t];
+    let _ = loss_sums(&y, k, t, &mut em);
     let mut s_list: Vec<Mat> = vec![];
     let mut y_list: Vec<Mat> = vec![];
     let mut r_list: Vec<f64> = vec![];
@@ -439,7 +496,7 @@ fn core_picard(
     let h_off = vec![1.0; k];
     let mut n = 0;
     while n < max_iter {
-        let (g_raw, h_raw, psid_sum, ysq_sum) = score_stats(&y, k, t);
+        let (g_raw, h_raw, psid_sum, ysq_sum) = score_stats(&y, &em, k, t);
         let mut g: Mat = g_raw.iter().map(|r| r.iter().map(|v| v / tf).collect()).collect();
         // extended: kurtosis signs
         let kk: Vec<f64> = (0..k).map(|i| (psid_sum[i] / tf) * c[i][i] - g[i][i]).collect();
@@ -490,19 +547,20 @@ fn core_picard(
             r_list.clear();
         }
         direction = l_bfgs_direction(&g, &h, &h_off, &s_list, &y_list, &r_list);
-        let mut ls = line_search(&y, &mut y_new, &w, &direction, &signs, current_loss, ls_tries, k, t);
+        let mut ls = line_search(&y, &mut y_new, &mut em, &mut em_new, &w, &direction, &signs, current_loss, ls_tries, k, t);
         if !ls.converged {
             direction = g.iter().map(|r| r.iter().map(|v| -v).collect()).collect();
             s_list.clear();
             y_list.clear();
             r_list.clear();
-            ls = line_search(&y, &mut y_new, &w, &direction, &signs, current_loss, ls_tries, k, t);
+            ls = line_search(&y, &mut y_new, &mut em, &mut em_new, &w, &direction, &signs, current_loss, ls_tries, k, t);
             if !ls.converged {
                 break;
             }
         }
         direction = ls.direction;
         std::mem::swap(&mut y, &mut y_new);
+        std::mem::swap(&mut em, &mut em_new);
         w = ls.w;
         c = matmul(&matmul(&w, &covariance), &transpose(&w));
         current_loss = Some(ls.loss);
