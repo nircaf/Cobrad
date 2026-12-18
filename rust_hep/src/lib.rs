@@ -7,6 +7,7 @@ pub mod dsp;
 pub mod edf;
 pub mod features;
 pub mod hep;
+pub mod ica;
 pub mod logging;
 pub mod npy;
 pub mod output;

@@ -1,0 +1,1011 @@
+{
+ "source": "/usr/local/lib/python3.13/site-packages/mne_icalabel/iclabel/network/assets/ICLabelNet.onnx",
+ "inputs": [
+  "topo",
+  "psds",
+  "autocorr"
+ ],
+ "outputs": [
+  "labels"
+ ],
+ "initializers": [
+  {
+   "name": "img_conv.conv1.weight",
+   "shape": [
+    128,
+    1,
+    4,
+    4
+   ],
+   "dtype": "float32",
+   "offset": 0
+  },
+  {
+   "name": "img_conv.conv1.bias",
+   "shape": [
+    128
+   ],
+   "dtype": "float32",
+   "offset": 8192
+  },
+  {
+   "name": "img_conv.conv2.weight",
+   "shape": [
+    256,
+    128,
+    4,
+    4
+   ],
+   "dtype": "float32",
+   "offset": 8704
+  },
+  {
+   "name": "img_conv.conv2.bias",
+   "shape": [
+    256
+   ],
+   "dtype": "float32",
+   "offset": 2105856
+  },
+  {
+   "name": "img_conv.conv3.weight",
+   "shape": [
+    512,
+    256,
+    4,
+    4
+   ],
+   "dtype": "float32",
+   "offset": 2106880
+  },
+  {
+   "name": "img_conv.conv3.bias",
+   "shape": [
+    512
+   ],
+   "dtype": "float32",
+   "offset": 10495488
+  },
+  {
+   "name": "psds_conv.conv1.weight",
+   "shape": [
+    128,
+    1,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 10497536
+  },
+  {
+   "name": "psds_conv.conv1.bias",
+   "shape": [
+    128
+   ],
+   "dtype": "float32",
+   "offset": 10499072
+  },
+  {
+   "name": "psds_conv.conv2.weight",
+   "shape": [
+    256,
+    128,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 10499584
+  },
+  {
+   "name": "psds_conv.conv2.bias",
+   "shape": [
+    256
+   ],
+   "dtype": "float32",
+   "offset": 10892800
+  },
+  {
+   "name": "psds_conv.conv3.weight",
+   "shape": [
+    1,
+    256,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 10893824
+  },
+  {
+   "name": "psds_conv.conv3.bias",
+   "shape": [
+    1
+   ],
+   "dtype": "float32",
+   "offset": 10896896
+  },
+  {
+   "name": "autocorr_conv.conv1.weight",
+   "shape": [
+    128,
+    1,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 10896900
+  },
+  {
+   "name": "autocorr_conv.conv1.bias",
+   "shape": [
+    128
+   ],
+   "dtype": "float32",
+   "offset": 10898436
+  },
+  {
+   "name": "autocorr_conv.conv2.weight",
+   "shape": [
+    256,
+    128,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 10898948
+  },
+  {
+   "name": "autocorr_conv.conv2.bias",
+   "shape": [
+    256
+   ],
+   "dtype": "float32",
+   "offset": 11292164
+  },
+  {
+   "name": "autocorr_conv.conv3.weight",
+   "shape": [
+    1,
+    256,
+    1,
+    3
+   ],
+   "dtype": "float32",
+   "offset": 11293188
+  },
+  {
+   "name": "autocorr_conv.conv3.bias",
+   "shape": [
+    1
+   ],
+   "dtype": "float32",
+   "offset": 11296260
+  },
+  {
+   "name": "conv.weight",
+   "shape": [
+    7,
+    712,
+    4,
+    4
+   ],
+   "dtype": "float32",
+   "offset": 11296264
+  },
+  {
+   "name": "conv.bias",
+   "shape": [
+    7
+   ],
+   "dtype": "float32",
+   "offset": 11615240
+  }
+ ],
+ "nodes": [
+  {
+   "inputs": [
+    "topo",
+    "img_conv.conv1.weight",
+    "img_conv.conv1.bias"
+   ],
+   "outputs": [
+    "/img_conv/sequential/conv1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     4,
+     4
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   },
+   "name": "/img_conv/sequential/conv1/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/conv1/Conv_output_0"
+   ],
+   "outputs": [
+    "/img_conv/sequential/relu1/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/img_conv/sequential/relu1/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/relu1/LeakyRelu_output_0",
+    "img_conv.conv2.weight",
+    "img_conv.conv2.bias"
+   ],
+   "outputs": [
+    "/img_conv/sequential/conv2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     4,
+     4
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   },
+   "name": "/img_conv/sequential/conv2/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/conv2/Conv_output_0"
+   ],
+   "outputs": [
+    "/img_conv/sequential/relu2/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/img_conv/sequential/relu2/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/relu2/LeakyRelu_output_0",
+    "img_conv.conv3.weight",
+    "img_conv.conv3.bias"
+   ],
+   "outputs": [
+    "/img_conv/sequential/conv3/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     4,
+     4
+    ],
+    "pads": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "strides": [
+     2,
+     2
+    ]
+   },
+   "name": "/img_conv/sequential/conv3/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/conv3/Conv_output_0"
+   ],
+   "outputs": [
+    "/img_conv/sequential/relu3/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/img_conv/sequential/relu3/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "psds",
+    "psds_conv.conv1.weight",
+    "psds_conv.conv1.bias"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/conv1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/psds_conv/sequential/conv1/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/conv1/Conv_output_0"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/relu1/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/psds_conv/sequential/relu1/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/relu1/LeakyRelu_output_0",
+    "psds_conv.conv2.weight",
+    "psds_conv.conv2.bias"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/conv2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/psds_conv/sequential/conv2/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/conv2/Conv_output_0"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/relu2/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/psds_conv/sequential/relu2/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/relu2/LeakyRelu_output_0",
+    "psds_conv.conv3.weight",
+    "psds_conv.conv3.bias"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/conv3/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/psds_conv/sequential/conv3/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/conv3/Conv_output_0"
+   ],
+   "outputs": [
+    "/psds_conv/sequential/relu3/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/psds_conv/sequential/relu3/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "autocorr",
+    "autocorr_conv.conv1.weight",
+    "autocorr_conv.conv1.bias"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/conv1/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/autocorr_conv/sequential/conv1/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/conv1/Conv_output_0"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/relu1/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/autocorr_conv/sequential/relu1/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/relu1/LeakyRelu_output_0",
+    "autocorr_conv.conv2.weight",
+    "autocorr_conv.conv2.bias"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/conv2/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/autocorr_conv/sequential/conv2/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/conv2/Conv_output_0"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/relu2/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/autocorr_conv/sequential/relu2/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/relu2/LeakyRelu_output_0",
+    "autocorr_conv.conv3.weight",
+    "autocorr_conv.conv3.bias"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/conv3/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     1,
+     3
+    ],
+    "pads": [
+     0,
+     1,
+     0,
+     1
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/autocorr_conv/sequential/conv3/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/conv3/Conv_output_0"
+   ],
+   "outputs": [
+    "/autocorr_conv/sequential/relu3/LeakyRelu_output_0"
+   ],
+   "attrs": {
+    "alpha": 0.20000000298023224
+   },
+   "name": "/autocorr_conv/sequential/relu3/LeakyRelu",
+   "op_type": "LeakyRelu"
+  },
+  {
+   "inputs": [
+    "/psds_conv/sequential/relu3/LeakyRelu_output_0"
+   ],
+   "outputs": [
+    "/Transpose_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     3,
+     2,
+     1,
+     0
+    ]
+   },
+   "name": "/Transpose",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [],
+   "outputs": [
+    "/Constant_output_0"
+   ],
+   "attrs": {
+    "value": [
+     100,
+     1,
+     1,
+     -1
+    ]
+   },
+   "name": "/Constant",
+   "op_type": "Constant"
+  },
+  {
+   "inputs": [
+    "/Transpose_output_0",
+    "/Constant_output_0"
+   ],
+   "outputs": [
+    "/Reshape_output_0"
+   ],
+   "attrs": {
+    "allowzero": 0
+   },
+   "name": "/Reshape",
+   "op_type": "Reshape"
+  },
+  {
+   "inputs": [
+    "/Reshape_output_0"
+   ],
+   "outputs": [
+    "/Transpose_1_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     3,
+     2,
+     1,
+     0
+    ]
+   },
+   "name": "/Transpose_1",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [
+    "/Transpose_1_output_0",
+    "/Transpose_1_output_0",
+    "/Transpose_1_output_0",
+    "/Transpose_1_output_0"
+   ],
+   "outputs": [
+    "/Concat_output_0"
+   ],
+   "attrs": {
+    "axis": 1
+   },
+   "name": "/Concat",
+   "op_type": "Concat"
+  },
+  {
+   "inputs": [
+    "/Concat_output_0",
+    "/Concat_output_0",
+    "/Concat_output_0",
+    "/Concat_output_0"
+   ],
+   "outputs": [
+    "/Concat_1_output_0"
+   ],
+   "attrs": {
+    "axis": 2
+   },
+   "name": "/Concat_1",
+   "op_type": "Concat"
+  },
+  {
+   "inputs": [
+    "/Concat_1_output_0"
+   ],
+   "outputs": [
+    "/Transpose_2_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     3,
+     1,
+     2
+    ]
+   },
+   "name": "/Transpose_2",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [
+    "/autocorr_conv/sequential/relu3/LeakyRelu_output_0"
+   ],
+   "outputs": [
+    "/Transpose_3_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     3,
+     2,
+     1,
+     0
+    ]
+   },
+   "name": "/Transpose_3",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [],
+   "outputs": [
+    "/Constant_1_output_0"
+   ],
+   "attrs": {
+    "value": [
+     100,
+     1,
+     1,
+     -1
+    ]
+   },
+   "name": "/Constant_1",
+   "op_type": "Constant"
+  },
+  {
+   "inputs": [
+    "/Transpose_3_output_0",
+    "/Constant_1_output_0"
+   ],
+   "outputs": [
+    "/Reshape_1_output_0"
+   ],
+   "attrs": {
+    "allowzero": 0
+   },
+   "name": "/Reshape_1",
+   "op_type": "Reshape"
+  },
+  {
+   "inputs": [
+    "/Reshape_1_output_0"
+   ],
+   "outputs": [
+    "/Transpose_4_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     3,
+     2,
+     1,
+     0
+    ]
+   },
+   "name": "/Transpose_4",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [
+    "/Transpose_4_output_0",
+    "/Transpose_4_output_0",
+    "/Transpose_4_output_0",
+    "/Transpose_4_output_0"
+   ],
+   "outputs": [
+    "/Concat_2_output_0"
+   ],
+   "attrs": {
+    "axis": 1
+   },
+   "name": "/Concat_2",
+   "op_type": "Concat"
+  },
+  {
+   "inputs": [
+    "/Concat_2_output_0",
+    "/Concat_2_output_0",
+    "/Concat_2_output_0",
+    "/Concat_2_output_0"
+   ],
+   "outputs": [
+    "/Concat_3_output_0"
+   ],
+   "attrs": {
+    "axis": 2
+   },
+   "name": "/Concat_3",
+   "op_type": "Concat"
+  },
+  {
+   "inputs": [
+    "/Concat_3_output_0"
+   ],
+   "outputs": [
+    "/Transpose_5_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     0,
+     3,
+     1,
+     2
+    ]
+   },
+   "name": "/Transpose_5",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [
+    "/img_conv/sequential/relu3/LeakyRelu_output_0",
+    "/Transpose_2_output_0",
+    "/Transpose_5_output_0"
+   ],
+   "outputs": [
+    "/Concat_4_output_0"
+   ],
+   "attrs": {
+    "axis": 1
+   },
+   "name": "/Concat_4",
+   "op_type": "Concat"
+  },
+  {
+   "inputs": [
+    "/Concat_4_output_0",
+    "conv.weight",
+    "conv.bias"
+   ],
+   "outputs": [
+    "/seq/conv/Conv_output_0"
+   ],
+   "attrs": {
+    "dilations": [
+     1,
+     1
+    ],
+    "group": 1,
+    "kernel_shape": [
+     4,
+     4
+    ],
+    "pads": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "strides": [
+     1,
+     1
+    ]
+   },
+   "name": "/seq/conv/Conv",
+   "op_type": "Conv"
+  },
+  {
+   "inputs": [
+    "/seq/conv/Conv_output_0"
+   ],
+   "outputs": [
+    "/seq/softmax/Softmax_output_0"
+   ],
+   "attrs": {
+    "axis": 1
+   },
+   "name": "/seq/softmax/Softmax",
+   "op_type": "Softmax"
+  },
+  {
+   "inputs": [
+    "/seq/softmax/Softmax_output_0"
+   ],
+   "outputs": [
+    "/Squeeze_output_0"
+   ],
+   "attrs": {},
+   "name": "/Squeeze",
+   "op_type": "Squeeze"
+  },
+  {
+   "inputs": [],
+   "outputs": [
+    "/Constant_2_output_0"
+   ],
+   "attrs": {
+    "value": [
+     4,
+     -1
+    ]
+   },
+   "name": "/Constant_2",
+   "op_type": "Constant"
+  },
+  {
+   "inputs": [
+    "/Squeeze_output_0",
+    "/Constant_2_output_0"
+   ],
+   "outputs": [
+    "/Reshape_2_output_0"
+   ],
+   "attrs": {
+    "allowzero": 0
+   },
+   "name": "/Reshape_2",
+   "op_type": "Reshape"
+  },
+  {
+   "inputs": [
+    "/Reshape_2_output_0"
+   ],
+   "outputs": [
+    "/Transpose_6_output_0"
+   ],
+   "attrs": {
+    "perm": [
+     1,
+     0
+    ]
+   },
+   "name": "/Transpose_6",
+   "op_type": "Transpose"
+  },
+  {
+   "inputs": [
+    "/Transpose_6_output_0"
+   ],
+   "outputs": [
+    "/ReduceMean_output_0"
+   ],
+   "attrs": {
+    "axes": [
+     1
+    ],
+    "keepdims": 0
+   },
+   "name": "/ReduceMean",
+   "op_type": "ReduceMean"
+  },
+  {
+   "inputs": [],
+   "outputs": [
+    "/Constant_3_output_0"
+   ],
+   "attrs": {
+    "value": [
+     -1,
+     7
+    ]
+   },
+   "name": "/Constant_3",
+   "op_type": "Constant"
+  },
+  {
+   "inputs": [
+    "/ReduceMean_output_0",
+    "/Constant_3_output_0"
+   ],
+   "outputs": [
+    "labels"
+   ],
+   "attrs": {
+    "allowzero": 0
+   },
+   "name": "/Reshape_3",
+   "op_type": "Reshape"
+  }
+ ]
+}
