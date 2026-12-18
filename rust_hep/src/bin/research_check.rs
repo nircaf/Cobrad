@@ -28,6 +28,7 @@ fn f(v: &Value) -> f64 {
         Value::String(s) if s == "inf" => f64::INFINITY,
         Value::String(s) if s == "-inf" => f64::NEG_INFINITY,
         Value::String(s) if s == "nan" => f64::NAN,
+        Value::String(s) => s.parse().unwrap_or(f64::NAN),
         Value::Bool(b) => f64::from(u8::from(*b)),
         _ => f64::NAN,
     }
@@ -210,6 +211,10 @@ fn check_hypno(args: &[String]) -> Result<Value> {
                     _ => yasa::stages_to_strings(outcome.smooth_stages.as_ref().unwrap()),
                 };
                 m.insert(format!("{}_labels_identical", row.hypnogram), json!(labels_py == labels_rs));
+                if labels_py != labels_rs {
+                    // the Python dump is from another recording (or staging differs): stats not comparable
+                    continue;
+                }
                 let mut worst = 0.0f64;
                 for (k, v) in &row.stats {
                     let d = rel(*v, f(&refk[k]));

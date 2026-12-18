@@ -39,12 +39,9 @@ def jsonable(o):
     if isinstance(o, np.integer):
         return int(o)
     if isinstance(o, (float, np.floating)):
-        o = float(o)
-        if np.isnan(o):
-            return 'nan'
-        if np.isinf(o):
-            return 'inf' if o > 0 else '-inf'
-        return o
+        # floats as repr strings: serde_json's default float parser is not always correctly
+        # rounded, Rust's str::parse::<f64> is (research_check parses these strings)
+        return repr(float(o))
     return o
 
 
