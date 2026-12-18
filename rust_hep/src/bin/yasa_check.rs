@@ -117,6 +117,21 @@ fn main() -> Result<()> {
         npy::write_f64(&out.join("h_notch512.npy"), &h, &[h.len()])?;
         return Ok(());
     }
+    if args.len() == 4 && args[1] == "--probe-cfft" {
+        // complex fft / ifft of IN_re.npy + IN_im.npy -> OUT_{fre,fim,ire,iim}.npy (debug aid)
+        let re = npy::read_f64(Path::new(&format!("{}_re.npy", args[2])))?.0;
+        let im = npy::read_f64(Path::new(&format!("{}_im.npy", args[2])))?.0;
+        let n = re.len();
+        let x: Vec<rustfft::num_complex::Complex64> =
+            re.iter().zip(&im).map(|(&a, &b)| rustfft::num_complex::Complex64::new(a, b)).collect();
+        let f = yasa::pocketfft::cfft(&x, true, 1.0);
+        let i = yasa::pocketfft::cfft(&x, false, yasa::pocketfft::inverse_norm_factor(n));
+        for (tag, v) in [("fre", f.iter().map(|c| c.re).collect::<Vec<_>>()), ("fim", f.iter().map(|c| c.im).collect()),
+                         ("ire", i.iter().map(|c| c.re).collect()), ("iim", i.iter().map(|c| c.im).collect())] {
+            npy::write_f64(Path::new(&format!("{}_{tag}.npy", args[3])), &v, &[n])?;
+        }
+        return Ok(());
+    }
     if args.len() == 3 && args[1] == "--bench-fft" {
         // time rfft+irfft of length N: pocketfft port (scipy-exact) vs realfft/rustfft
         let n: usize = args[2].parse()?;

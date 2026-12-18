@@ -132,7 +132,7 @@ fn main() -> anyhow::Result<()> {
         ch_types: meta["types"].as_array().unwrap().iter().map(|s| ty(s.as_str().unwrap())).collect(),
         sfreq: meta["sfreq"].as_f64().unwrap(),
     };
-    let opts = CleanOptions { ransac_seed: seed, keep_intermediates: true };
+    let opts = CleanOptions { ransac_seed: seed, keep_intermediates: true, keep_ar_input: true };
     let mut rep = CleanReport::default();
     let t = std::time::Instant::now();
     let res = clean::clean_mne_raw_with(raw, "fixture", &opts, &mut rep);

@@ -120,6 +120,7 @@ pub fn collect(out_dir: &Path) -> Result<Value> {
         groups.push(json!({
             "key": name, "project": project, "stage": stage, "total": total,
             "rows": rows, "status": status, "meta": meta,
+            "research": read_json(&d.join("research_rows.json")).unwrap_or(json!({})),
         }));
     }
     let log_path = out_dir.join("logs").join("hep_parquet_generation.log");

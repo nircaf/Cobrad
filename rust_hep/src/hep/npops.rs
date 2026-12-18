@@ -419,7 +419,7 @@ pub fn csqrt(x: C64) -> C64 {
 }
 
 /// `numpy.poly(roots)` via repeated `np.convolve(a, [1, -z])` (complex dot = OpenBLAS zdotu).
-fn np_poly(roots: &[C64]) -> Vec<C64> {
+pub fn np_poly(roots: &[C64]) -> Vec<C64> {
     let mut a = vec![C64::new(1.0, 0.0)];
     // zdotu over (x, y) pairs in order, 4 accumulators, real = d0 - d1, imag = d2 + d3
     let zdotu = |xs: &[C64], ys: &[C64]| -> C64 {

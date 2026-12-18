@@ -78,3 +78,54 @@ python validation/run_python_reference.py --edf-root data/EDF_Format/SYN --stage
 cargo build --release
 validation/e2e_compare.sh target/release/cobrad-hep /tmp/rust_out data/EDF_Format/SYN:light_sleep:pyref
 ```
+
+## ICA variant of the HEP worker (`apply_ica=True`, `src/ica/`)
+
+Ports `_apply_ica_ecg_removal` and the ICA path of `_process_patient_worker`: 1–100 Hz copy +
+standard_1020 montage + CAR, `mne.preprocessing.ICA(method='picard', fit_params=dict(ortho=False,
+extended=True), random_state=42, max_iter=500)` (python-picard 0.8.3; production uses picard when it is
+installed), `find_bads_ecg(method='correlation')` with the top-score fallback, ICLabel
+(mne_icalabel 0.10.0 features + the ONNX network weights exported by
+`validation/export_iclabel_weights.py` to `assets/iclabel/`), `ica.apply`, then the normal HEP worker.
+
+Note: the Python worker excludes ICLabel labels in `{'muscle', 'eye', 'heart', 'line_noise',
+'channel_noise'}`, but mne_icalabel returns `'muscle artifact'`, `'eye blink'`, `'heart beat'`,
+`'line noise'`, `'channel noise'`. No label ever matches, so ICLabel never adds an exclusion in Python.
+The port reproduces this; the labels and probabilities are still reported in `IcaReport`.
+
+Reference: `validation/ica_reference.py` (runs the real worker with spies), compared by
+`src/bin/ica_check.rs`. Results (all four test segments, Python-cleaned pickles at 256 Hz):
+
+| Segment | EEG / comps | picard iters Py / Rust | ECG inds | excluded | labels | unmixing max rel | ICLabel prob max abs | cleaned EEG max rel | HEP max rel | ECG-HEP max rel |
+|---|---|---|---|---|---|---|---|---|---|---|
+| SYN-001 light | 12 / 11 | 106 / 106 | [] (fallback 0) | [0] = | identical | 3.6e-7 | 7.3e-7 | 6.5e-8 | 1.3e-9 | 3.1e-15 |
+| MULTI-001 light | 19 / 15 | 228 / 246 | [0] = | [0] = | identical | 1.2e-3 | 1.6e-3 | 1.3e-4 | 2.4e-6 | 1.3e-15 |
+| MULTI-002 light | 12 / 11 | 101 / 104 | [] (fallback 0) | [0] = | identical | 4.0e-4 | 3.9e-4 | 2.9e-5 | 2.2e-7 | 2.8e-15 |
+| SYN2-001 W | 19 / 15 | 153 / 154 | [0] = | [0] = | identical | 3.6e-4 | 2.9e-4 | 2.8e-5 | 4.5e-7 | 2.7e-15 |
+
+Pre-whitener and PCA mean are bit-identical; PCA explained variance agrees to 3e-15 and PCA
+components to 5e-13. Component order and signs after MNE's variance sort are identical in every case.
+The `[ICA] ...` lines, R-peaks and flipped channels are identical.
+
+What is not exact: picard is an iterative L-BFGS solver stopped at a gradient norm of 1e-7. Its
+statistics are sums over ~2e5 samples, which Rust accumulates in a different order from
+numpy/OpenBLAS (and Rust's tanh/exp differ from numpy's SIMD versions by an ulp). These 1e-16 differences
+change the line-search path, so the iteration counts differ by up to 8 % and the final unmixing
+matrices agree only to the solver tolerance divided by the conditioning of the problem. The synthetic
+sources are close to Gaussian, so that is 1e-7 to 1e-3. Running the Rust picard on Python's exact whitened input
+gives the same spread (1e-8 to 1.3e-3), so the spread comes from the solver's sensitivity and is not a
+porting error. The ICLabel network runs in float32 (onnxruntime in Python), so its probabilities
+differ by float32 rounding on top of the feature differences.
+
+Timing (machine shared, load average 8–10 on 4 cores, dev build): whole ICA step Rust 11–54 s vs
+Python 12–47 s; picard alone Rust 8–32 s vs Python 11–44 s. Under this load each process gets roughly
+one core, so the Rust timings show almost no gain from parallelism. The cost is dominated by the
+`exp`/`log1p` calls in the loss (glibc scalar; numpy uses SIMD), and ICLabel's convolutions take
+3–6 s against 1–2 s for onnxruntime.
+
+Reproduce:
+```bash
+python validation/ica_reference.py --pkl SEG.pkl --out ref_dir
+python validation/pickle_to_segment_parquet.py SEG.pkl seg.parquet
+cargo run --bin ica_check -- seg.parquet ref_dir
+```

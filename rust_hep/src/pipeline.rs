@@ -39,6 +39,10 @@ pub struct RunConfig {
     pub jobs: usize,
     pub rename_upper: bool,
     pub skip_hep: bool,
+    /// Write the research feature tables (features/<family>/...) and research_table.
+    pub features: bool,
+    /// Also run the ICA HEP variant (hep_ica/, features/ica/).
+    pub ica: bool,
     pub quiet: bool,
     pub dashboard: bool,
 }
@@ -109,9 +113,12 @@ struct Ctx<'a> {
     project: String,
     seg_dir: PathBuf,
     hep_dir: PathBuf,
+    hep_ica_dir: PathBuf,
     res_dir: PathBuf,
     tracker: Mutex<RunStatusTracker>,
     summary: Mutex<BTreeMap<String, SummaryRow>>,
+    feat: crate::research::FeatureDirs,
+    research: Mutex<crate::research::ResearchRows>,
 }
 
 impl Ctx<'_> {
@@ -124,6 +131,12 @@ impl Ctx<'_> {
         let _ = std::fs::write(self.res_dir.join("summary.json"), serde_json::to_string_pretty(&rows).unwrap());
         if let Err(e) = output::write_summary(&self.res_dir.join("summary.parquet"), &rows) {
             self.log.error(&format!("Failed to write summary parquet: {e}"));
+        }
+        if self.cfg.features {
+            let rr = self.research.lock().unwrap();
+            if let Err(e) = crate::research::write_research_table(&self.res_dir, &rows, &rr) {
+                self.log.error(&format!("Failed to write research table: {e}"));
+            }
         }
         if self.cfg.dashboard {
             if let Err(e) = crate::dashboard::write(&self.cfg.out, Some(60)) {
@@ -197,6 +210,7 @@ pub fn run(cfg: &RunConfig) -> Result<()> {
         log: &log,
         seg_dir: cfg.out.join("segments").join(&project).join(&cfg.stage),
         hep_dir: cfg.out.join("hep").join(&project).join(&cfg.stage),
+        hep_ica_dir: cfg.out.join("hep_ica").join(&project).join(&cfg.stage),
         tracker: Mutex::new(RunStatusTracker::load(&res_dir.join("run_status.json"))),
         summary: Mutex::new(
             std::fs::read_to_string(res_dir.join("summary.json"))
@@ -207,6 +221,8 @@ pub fn run(cfg: &RunConfig) -> Result<()> {
                 .map(|r| (r.patient_id.clone(), r))
                 .collect(),
         ),
+        feat: crate::research::FeatureDirs::new(&cfg.out, &project, &cfg.stage),
+        research: Mutex::new(crate::research::load_rows(&res_dir.join("research_rows.json"))),
         res_dir: res_dir.clone(),
         project: project.clone(),
     };
@@ -731,6 +747,7 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
         row.detail = last_error.unwrap_or_default();
     }
 
+    let mut feats = crate::research::Scalars::new();
     // HEP stage on the (single) longest cleaned segment.
     if let Some(seg) = segments.into_iter().max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start))) {
         row.staging_electrode = seg.electrode.clone();
@@ -741,6 +758,15 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
         row.segment_end_s = seg.end;
         row.segment_duration_s = seg.end - seg.start;
         row.segment_file = seg.path.as_ref().map(|p| rel(&cfg.out, p)).unwrap_or_default();
+        let feat_err = |fam: &str, e: anyhow::Error| ctx.ls(&format!("Features: failed to write {fam}: {e}"), Some(pid), None, "ERROR");
+        if cfg.features {
+            if let Some(st) = &seg.staging {
+                match crate::research::write_staging_features(&ctx.feat, pid, st) {
+                    Ok(v) => feats.extend(v),
+                    Err(e) => feat_err("hypnogram/sleep_stats", e),
+                }
+            }
+        }
         match seg.raw {
             None => {
                 row.detail = "clean_mne_raw returned None".into();
@@ -749,9 +775,57 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
                 row.cleaned_duration_s = r.last_time();
                 row.n_channels = r.data.len() as i64;
                 row.sfreq = r.sfreq;
+                if cfg.features {
+                    let tf = Instant::now();
+                    if let Some(rep) = &seg.clean_report {
+                        match crate::research::write_qc_features(&ctx.feat, pid, rep, r.sfreq, seg.end - seg.start, r.last_time()) {
+                            Ok(v) => feats.extend(v),
+                            Err(e) => feat_err("qc", e),
+                        }
+                    }
+                    match crate::research::write_bandpower_features(&ctx.feat, pid, &r, seg.start) {
+                        Ok(v) => feats.extend(v),
+                        Err(e) => feat_err("bandpower", e),
+                    }
+                    ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: segment features {:.2}s", tf.elapsed().as_secs_f64()));
+                }
                 if !cfg.skip_hep {
                     let th = Instant::now();
                     ctx.ls("HEP: computing heartbeat-evoked potentials.", Some(pid), None, "INFO");
+                    if cfg.ica {
+                        let ti = Instant::now();
+                        ctx.ls("HEP (ICA): removing ECG components with ICA and computing heartbeat-evoked potentials.", Some(pid), None, "INFO");
+                        let rc = r.clone();
+                        let hr = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stages::hep_ica(rc, pid)))
+                            .unwrap_or_else(|_| Err(anyhow!("panic in ICA HEP computation")));
+                        match hr {
+                            Ok((h, rep)) => {
+                                if let Some(rep) = &rep {
+                                    for m in &rep.messages {
+                                        ctx.ls(&format!("HEP (ICA): {m}"), Some(pid), None, "INFO");
+                                    }
+                                    if cfg.features {
+                                        match crate::research::write_ica_features(&ctx.feat, pid, rep) {
+                                            Ok(v) => feats.extend(v),
+                                            Err(e) => feat_err("ica", e),
+                                        }
+                                    }
+                                }
+                                match h {
+                                    Some(h) => {
+                                        let p = ctx.hep_ica_dir.join(format!("{pid}.parquet"));
+                                        match write_hep(&p, &ctx.project, stage, pid, &h) {
+                                            Ok(()) => ctx.ls(&format!("HEP (ICA): saved {} channel averages to {}", h.ch_names.len(), p.display()), Some(pid), None, "INFO"),
+                                            Err(e) => ctx.ls(&format!("HEP (ICA): failed to write parquet: {e}"), Some(pid), None, "ERROR"),
+                                        }
+                                    }
+                                    None => ctx.ls("HEP (ICA): no result (insufficient R-peaks / ECG).", Some(pid), None, "WARNING"),
+                                }
+                            }
+                            Err(e) => ctx.ls(&format!("HEP (ICA): error: {e}"), Some(pid), None, "ERROR"),
+                        }
+                        ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: ICA HEP {:.2}s", ti.elapsed().as_secs_f64()));
+                    }
                     let hr = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stages::hep(r, pid)))
                         .unwrap_or_else(|_| Err(anyhow!("panic in HEP computation")));
                     row.seconds_hep = th.elapsed().as_secs_f64();
@@ -764,6 +838,12 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
                                     ctx.ls(&format!("HEP: saved {} channel averages to {}", h.ch_names.len(), p.display()), Some(pid), None, "INFO");
                                 }
                                 Err(e) => ctx.ls(&format!("HEP: failed to write parquet: {e}"), Some(pid), None, "ERROR"),
+                            }
+                            if cfg.features {
+                                match crate::research::write_hrv_features(&ctx.feat, pid, &h.rpeaks, h.sfreq) {
+                                    Ok(v) => feats.extend(v),
+                                    Err(e) => feat_err("hrv", e),
+                                }
                             }
                             row.n_rpeaks = h.rpeaks.len() as i64;
                             row.rpeaks_detected = h.rpeaks_detected;
@@ -787,6 +867,10 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
                 }
             }
         }
+    }
+    if !feats.is_empty() {
+        ctx.ls(&format!("Features: wrote {} scalar research features.", feats.len()), Some(pid), None, "INFO");
+        crate::research::merge_into(&mut ctx.research.lock().unwrap(), pid, &feats);
     }
     ctx.summary.lock().unwrap().insert(pid.to_string(), row);
 }

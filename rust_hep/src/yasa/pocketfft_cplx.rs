@@ -8,13 +8,13 @@ use super::pocketfft::{good_size_cmplx, SinCos};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Cx {
-    pub r: f64,
-    pub i: f64,
+    pub(super) r: f64,
+    pub(super) i: f64,
 }
 
 impl Cx {
     #[inline(always)]
-    fn new(r: f64, i: f64) -> Cx {
+    pub(super) fn new(r: f64, i: f64) -> Cx {
         Cx { r, i }
     }
     #[inline(always)]
@@ -664,6 +664,15 @@ impl BluePlan {
         self.plan.exec(&mut akf, 1.0, false);
         for m in 0..n {
             c[m] = smul::<FWD>(akf[m], self.bk[m]).scale(fct);
+        }
+    }
+
+    /// `fftblue::exec` (complex in/out)
+    pub(super) fn exec(&self, c: &mut [Cx], fct: f64, fwd: bool) {
+        if fwd {
+            self.fft::<true>(c, fct)
+        } else {
+            self.fft::<false>(c, fct)
         }
     }
 

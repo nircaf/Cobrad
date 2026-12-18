@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::pocketfft_cplx::BluePlan;
+use super::pocketfft_cplx::{BluePlan, CfftPlan, Cx};
 
 /// value = m * 2^e (m: 64-bit mantissa), divided by n, rounded to an x87 long double (64-bit
 /// mantissa, RNE) and then to double (RNE) -- i.e. `double(ldbl(m*2^e) / ldbl(n))`.
@@ -59,7 +59,7 @@ pub(super) fn ld_div_to_f64(m: u64, e: i32, n: u64) -> f64 {
 }
 
 /// `sincos_2pibyn<double>`
-pub(super) struct SinCos {
+pub(crate) struct SinCos {
     n: usize,
     mask: usize,
     shift: usize,
@@ -98,7 +98,7 @@ impl SinCos {
         }
     }
 
-    pub(super) fn new(n: usize) -> SinCos {
+    pub(crate) fn new(n: usize) -> SinCos {
         // 0.25L*pi/n ; pi as long double = 0xC90FDAA22168C235 * 2^-62
         let ang = ld_div_to_f64(0xC90F_DAA2_2168_C235, -64, n as u64);
         let nval = (n + 2) / 2;
@@ -118,7 +118,7 @@ impl SinCos {
         SinCos { n, mask, shift, v1, v2 }
     }
 
-    pub(super) fn get(&self, idx: usize) -> (f64, f64) {
+    pub(crate) fn get(&self, idx: usize) -> (f64, f64) {
         if 2 * idx <= self.n {
             let x1 = self.v1[idx & self.mask];
             let x2 = self.v2[idx >> self.shift];
@@ -156,7 +156,7 @@ pub struct RfftPlan {
     mem: Vec<f64>,
 }
 
-pub(super) fn largest_prime_factor(mut n: usize) -> usize {
+pub(crate) fn largest_prime_factor(mut n: usize) -> usize {
     let mut res = 1;
     while n & 1 == 0 {
         res = 2;
@@ -176,7 +176,7 @@ pub(super) fn largest_prime_factor(mut n: usize) -> usize {
     res
 }
 
-pub(super) fn cost_guess(mut n: usize) -> f64 {
+pub(crate) fn cost_guess(mut n: usize) -> f64 {
     let lfp = 1.1;
     let ni = n;
     let mut result = 0.0;
@@ -199,7 +199,7 @@ pub(super) fn cost_guess(mut n: usize) -> f64 {
 }
 
 /// `util::good_size_cmplx`: smallest 2^a 3^b 5^c 7^d 11^e >= n
-pub(super) fn good_size_cmplx(n: usize) -> usize {
+pub(crate) fn good_size_cmplx(n: usize) -> usize {
     if n <= 12 {
         return n;
     }
@@ -1174,9 +1174,6 @@ impl RPlan {
             RPlan::Blue(p) => p.exec_r(c, fct, r2hc),
         }
     }
-    pub fn is_bluestein(&self) -> bool {
-        matches!(self, RPlan::Blue(_))
-    }
 }
 
 thread_local! {
@@ -1185,6 +1182,45 @@ thread_local! {
 
 fn plan(n: usize) -> Rc<RPlan> {
     PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| Rc::new(RPlan::new(n))).clone())
+}
+
+/// `pocketfft_c<double>`: packed complex plan or Bluestein.
+enum CPlan {
+    Packed(CfftPlan),
+    Blue(BluePlan),
+}
+
+thread_local! {
+    static CPLANS: RefCell<HashMap<usize, Rc<CPlan>>> = RefCell::new(HashMap::new());
+}
+
+/// Complex FFT exactly as pocketfft's `c2c` (numpy.fft.fft / ifft, scipy.fft.fft / ifft):
+/// `forward` selects the sign, `fct` the normalisation (1.0 for fft, `1/n` for ifft --
+/// pass the same value numpy/scipy would, e.g. `inverse_norm_factor(n)`).
+pub fn cfft(x: &[Complex64], forward: bool, fct: f64) -> Vec<Complex64> {
+    let n = x.len();
+    if n == 0 {
+        return vec![];
+    }
+    let p = CPLANS.with(|p| {
+        p.borrow_mut()
+            .entry(n)
+            .or_insert_with(|| {
+                Rc::new(if use_bluestein(n, false) { CPlan::Blue(BluePlan::new(n)) } else { CPlan::Packed(CfftPlan::new(n)) })
+            })
+            .clone()
+    });
+    let mut c: Vec<Cx> = x.iter().map(|v| Cx::new(v.re, v.im)).collect();
+    match &*p {
+        CPlan::Packed(pl) => pl.exec(&mut c, fct, forward),
+        CPlan::Blue(pl) => pl.exec(&mut c, fct, forward),
+    }
+    c.into_iter().map(|v| Complex64::new(v.r, v.i)).collect()
+}
+
+/// pocketfft's backward normalisation factor `T(1/ldbl_t(n))` (scipy.fft / numpy.fft ifft, irfft).
+pub fn inverse_norm_factor(n: usize) -> f64 {
+    ld_div_to_f64(1u64 << 63, -63, n as u64)
 }
 
 /// Lengths planned so far on this thread with their plan kind (debug aid):
@@ -1246,8 +1282,7 @@ pub fn irfft(xf: &[Complex64], n: usize) -> Vec<f64> {
     if i < n {
         t[i] = get(ii).re;
     }
-    let fct = ld_div_to_f64(1u64 << 63, -63, n as u64);
-    p.exec(&mut t, fct, false);
+    p.exec(&mut t, inverse_norm_factor(n), false);
     t
 }
 

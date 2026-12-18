@@ -86,18 +86,30 @@ pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
 /// `clean` that also returns the cleaning report (bad channels, PREP, AutoReject) for the QC tables.
 pub fn clean_with_report(raw: Raw, filename: &str) -> (Result<Option<Raw>>, crate::clean::CleanReport) {
     let mut rep = crate::clean::CleanReport::default();
-    let r = crate::clean::clean_mne_raw_with(raw, filename, &crate::clean::CleanOptions::default(), &mut rep);
+    let opts = crate::clean::CleanOptions { keep_ar_input: true, ..Default::default() };
+    let r = crate::clean::clean_mne_raw_with(raw, filename, &opts, &mut rep);
     (r, rep)
 }
 
 pub fn hep(raw: Raw, patient_id: &str) -> Result<Option<HepOut>> {
-    let r = match crate::hep::process_patient_detailed(raw, patient_id, None, None) {
-        Ok(Some(r)) => r,
-        Ok(None) => return Ok(None),
+    match crate::hep::process_patient_detailed(raw, patient_id, None, None) {
+        Ok(Some(r)) => Ok(Some(hep_out(r))),
+        Ok(None) => Ok(None),
         Err(e) => bail!("{e}"),
-    };
+    }
+}
+
+/// HEP worker with `apply_ica=True` (ICA ECG-artifact removal + ICLabel before HEP averaging).
+pub fn hep_ica(raw: Raw, patient_id: &str) -> Result<(Option<HepOut>, Option<crate::ica::IcaReport>)> {
+    match crate::ica::process_patient_ica_detailed(raw, patient_id) {
+        Ok((r, rep)) => Ok((r.map(hep_out), rep)),
+        Err(e) => bail!("{e}"),
+    }
+}
+
+fn hep_out(r: crate::hep::HepResult) -> HepOut {
     let (removed, pct, skipped) = r.rpeak_log_values();
-    Ok(Some(HepOut {
+    HepOut {
         sfreq: r.sfreq,
         times: r.times.unwrap_or_default(),
         ch_names: r.ch_names.unwrap_or_default(),
@@ -113,5 +125,5 @@ pub fn hep(raw: Raw, patient_id: &str) -> Result<Option<HepOut>> {
         rpeak_log_skipped: skipped,
         n_windows_total: r.n_total_windows as i64,
         n_windows_kept: r.n_kept_windows as i64,
-    }))
+    }
 }

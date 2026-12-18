@@ -91,6 +91,13 @@ pre.log { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.4
 </section>
 
 <section class="card">
+  <h2>Research features</h2>
+  <div class="muted" style="margin-bottom:8px">Scalar features per patient (full tables in <code>features/</code> and <code>results/&lt;project&gt;_&lt;stage&gt;/research_table.parquet</code>).
+    Family: <select id="family"></select></div>
+  <div class="table-scroll" id="research"></div>
+</section>
+
+<section class="card">
   <h2>Failure report</h2>
   <div id="failures"></div>
 </section>
@@ -246,7 +253,31 @@ pre.log { max-height: 320px; overflow: auto; font-size: 11.5px; line-height: 1.4
     });
     $('failures').innerHTML = h + '</tbody></table>';
   }
-  function renderAll() { const g = cur(); if (!g) return; renderTiles(g); fillChannels(g); renderChart(); renderPatients(g); renderFailures(g); }
+  function fmtR(v) { if (v == null || !isFinite(v)) return ''; if (Number.isInteger(v)) return v; const a = Math.abs(v); return a >= 1000 ? v.toFixed(0) : a >= 1 ? v.toFixed(2) : Number(v.toPrecision(3)).toString(); }
+  const FAMILIES = [['sleep_', 'Sleep statistics'], ['qc_', 'Cleaning QC'], ['eeg_', 'EEG band power / spectral'], ['HRV_', 'HRV'], ['hrv_', 'HRV counts'], ['ica_', 'ICA'], ['bhc_', 'Brain-heart coupling'], ['net_', 'Network']];
+  function renderResearch(g) {
+    const R = g.research || {};
+    const pids = Object.keys(R).sort();
+    const fam = $('family');
+    const present = FAMILIES.filter(([p]) => pids.some(id => R[id].some(([k]) => k.startsWith(p))));
+    const prev = fam.value;
+    fam.innerHTML = '';
+    present.forEach(([p, l]) => fam.add(new Option(l, p)));
+    if (present.some(([p]) => p === prev)) fam.value = prev;
+    if (!pids.length || !present.length) { $('research').innerHTML = '<div class="empty">No research features yet.</div>'; return; }
+    const pre = fam.value;
+    const cols = [];
+    pids.forEach(id => R[id].forEach(([k]) => { if (k.startsWith(pre) && !cols.includes(k)) cols.push(k); }));
+    const val = (id, k) => { const e = R[id].find(([n]) => n === k); return e ? e[1] : null; };
+    let h = '<table><thead><tr><th>Patient</th>' + cols.map(c => `<th class="num">${esc(c.slice(pre.length) || c)}</th>`).join('') + '</tr></thead><tbody>';
+    pids.forEach(id => { h += `<tr><td>${esc(id)}</td>` + cols.map(c => `<td class="num">${fmtR(val(id, c))}</td>`).join('') + '</tr>'; });
+    if (pids.length > 1) {
+      h += '<tr style="font-weight:600"><td>mean</td>' + cols.map(c => { const v = pids.map(id => val(id, c)).filter(x => x != null && isFinite(x)); return `<td class="num">${v.length ? fmtR(v.reduce((a, b) => a + b, 0) / v.length) : ''}</td>`; }).join('') + '</tr>';
+    }
+    $('research').innerHTML = h + '</tbody></table>';
+  }
+  function renderAll() { const g = cur(); if (!g) return; renderTiles(g); fillChannels(g); renderChart(); renderPatients(g); renderResearch(g); renderFailures(g); }
+  $('family').onchange = () => { const g = cur(); if (g) renderResearch(g); };
   gSel.onchange = renderAll; $('channel').onchange = renderChart; $('showInd').onchange = renderChart;
   renderAll();
 })();

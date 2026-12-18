@@ -304,7 +304,7 @@ fn check_qc(args: &[String]) -> Result<Value> {
         sfreq: meta["sfreq"].as_f64().unwrap(),
     };
     let original_s = (raw.data[0].len() as f64 - 1.0) / raw.sfreq;
-    let opts = clean::CleanOptions { ransac_seed: seed, keep_intermediates: true };
+    let opts = clean::CleanOptions { ransac_seed: seed, keep_intermediates: true, keep_ar_input: true };
     let mut rep = clean::CleanReport::default();
     let t = Instant::now();
     let cleaned = clean::clean_mne_raw_with(raw, "fixture", &opts, &mut rep)?;
