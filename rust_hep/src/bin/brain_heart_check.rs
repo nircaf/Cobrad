@@ -251,7 +251,8 @@ fn check_bh(refdir: &Path, segs: &[PathBuf], pid: &str) -> bool {
             }
         }
         Err(e) => {
-            all_ok &= meta["error"].is_string();
+            // Python raised too, with the same message
+            all_ok &= meta["error"].as_str().is_some_and(|m| m.contains(&e.to_string()));
             tables.insert("error".into(), json!(e.to_string()));
         }
     }

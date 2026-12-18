@@ -20,7 +20,7 @@
 //!   `*= scale`, interior bins `*= 2`, then `.mean(axis=-1)` over the segment axis -- which numpy
 //!   evaluates as a *sequential* accumulation (the reduced axis is not the contiguous one) followed
 //!   by `/ nseg` for the real PSD and by the complex division `sum / (nseg + 0j)`, i.e.
-//!   `sum * (1 / nseg)`, for the cross spectrum. `np.abs` is `hypot`, `**2` is `x * x`.
+//!   `sum * (1 / nseg)`, for the cross spectrum. `np.abs` is numpy's SIMD complex absolute (see [`np_cabs`]), `**2` is `x * x`.
 //! * The spectra of each channel (and its PSD) depend only on that channel, so they are computed once
 //!   per window and shared by all pairs and all bands; Python recomputes them 3 x 5 x (n-1) times.
 //!   The operations and their order are the same, so the bits are the same.
@@ -160,10 +160,28 @@ pub fn coherence_from_specs(a: &ChannelSpec, b: &ChannelSpec, st: &CohSetup) -> 
         .map(|f| {
             let pr = (re[f] + im[f] * 0.0) * scl;
             let pi = (im[f] - re[f] * 0.0) * scl;
-            let h = pr.hypot(pi);
+            let h = np_cabs(pr, pi);
             h * h / a.pxx[f] / b.pxx[f]
         })
         .collect()
+}
+
+/// numpy 2.x SIMD `np.abs` of a complex128 array (AVX-512 loop): `max * sqrt(fma(r, r, 1))` with
+/// `r = min / max` (this is not `hypot`; it differs in ~35% of cases by 1 ulp).
+pub fn np_cabs(re: f64, im: f64) -> f64 {
+    let (a, b) = (re.abs(), im.abs());
+    if a.is_nan() || b.is_nan() {
+        return if a.is_infinite() || b.is_infinite() { f64::INFINITY } else { f64::NAN };
+    }
+    let (mx, mn) = if a >= b { (a, b) } else { (b, a) };
+    if mx == 0.0 {
+        return 0.0;
+    }
+    if mx.is_infinite() {
+        return f64::INFINITY;
+    }
+    let r = mn / mx;
+    mx * r.mul_add(r, 1.0).sqrt()
 }
 
 /// `np.allclose(x, y, rtol=1e-5, atol=1e-10)` (finite inputs).

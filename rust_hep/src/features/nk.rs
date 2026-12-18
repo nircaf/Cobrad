@@ -23,6 +23,12 @@ use rustfft::num_complex::Complex64 as C64;
 
 // ============================================================================ filters
 
+/// C `pow` (glibc), as called by Python's float `**` and numpy's scalar `**`. `f64::powf` with a
+/// constant exponent 2 is rewritten to `x * x` by LLVM, which rounds differently in ~0.1% of cases.
+pub fn c_pow(x: f64, y: f64) -> f64 {
+    std::hint::black_box(x).powf(std::hint::black_box(y))
+}
+
 /// numpy complex multiply in reductions (`np.prod`) / scalar math: plain formula.
 fn cmul_plain(a: C64, b: C64) -> C64 {
     C64::new(a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re)
@@ -204,7 +210,7 @@ pub fn butter_ba(order: usize, wn: &[f64], btype: &str) -> (Vec<f64>, Vec<f64>) 
             let wo = (warped[0] * warped[1]).sqrt();
             let degree = p.len();
             let p_lp: Vec<C64> = p.iter().map(|&v| cdiv(cmul_arr(v, C64::new(bw, 0.0)), C64::new(2.0, 0.0))).collect();
-            let wo2 = wo.powf(2.0);
+            let wo2 = c_pow(wo, 2.0);
             let mut p_bp = Vec::with_capacity(2 * degree);
             for &v in &p_lp {
                 let sq = cmul_arr(v, v);
@@ -214,13 +220,13 @@ pub fn butter_ba(order: usize, wn: &[f64], btype: &str) -> (Vec<f64>, Vec<f64>) 
                 let sq = cmul_arr(v, v);
                 p_bp.push(v - csqrt(C64::new(sq.re - wo2, sq.im)));
             }
-            (vec![C64::new(0.0, 0.0); degree], p_bp, k * bw.powf(degree as f64))
+            (vec![C64::new(0.0, 0.0); degree], p_bp, k * c_pow(bw, degree as f64))
         }
         "low" | "lowpass" => {
             let wo = warped[0];
             let degree = p.len();
             let p_lp: Vec<C64> = p.iter().map(|&v| cmul_arr(C64::new(wo, 0.0), v)).collect();
-            (vec![], p_lp, k * wo.powf(degree as f64))
+            (vec![], p_lp, k * c_pow(wo, degree as f64))
         }
         _ => panic!("unsupported btype {btype}"),
     };

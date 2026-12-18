@@ -174,7 +174,7 @@ fn sd1_sd2(rpeaks: &[i64], r_times: &[f64], sfreq: i64, t0: f64, t1: f64) -> (f6
     let sd_d = np_std(&dibi, 0);
     let sd_i = np_std(&ibi, 0);
     let sd1 = sd_d / 2f64.sqrt();
-    let v = 2.0 * sd_i.powf(2.0) - 0.5 * sd_d.powf(2.0); // numpy scalar `**` calls pow()
+    let v = 2.0 * nk::c_pow(sd_i, 2.0) - 0.5 * nk::c_pow(sd_d, 2.0); // numpy scalar `**` calls pow()
     let sd2 = if v > 0.0 { v.sqrt() } else { 0.0 };
     (sd1, sd2)
 }
@@ -210,13 +210,27 @@ fn process_file(raw: &Raw, step_sec: f64, dbg: Option<&mut BhDebug>) -> Result<(
             (c, q, vec![], true)
         }
     };
-    let ecg_q = filter_by_ecg_quality(&clean, &quality, 0.5)?;
-    let rpeaks = nk::ecg_findpeaks_neurokit(&ecg_q, sfreq)?;
     local.ecg_filt = filt;
     local.fallback = fallback;
     local.nk_clean = clean;
     local.quality = quality;
     local.rpeaks_process = rp_proc;
+    // keep the intermediates in the debug record even when a later step raises
+    let ecg_q = match filter_by_ecg_quality(&local.nk_clean, &local.quality, 0.5) {
+        Ok(v) => v,
+        Err(e) => {
+            finish(local, dbg);
+            return Err(e);
+        }
+    };
+    let rpeaks = match nk::ecg_findpeaks_neurokit(&ecg_q, sfreq) {
+        Ok(v) => v,
+        Err(e) => {
+            local.ecg_quality_filtered = ecg_q;
+            finish(local, dbg);
+            return Err(e);
+        }
+    };
     local.ecg_quality_filtered = ecg_q;
     local.rpeaks = rpeaks.clone();
 
