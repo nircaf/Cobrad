@@ -748,6 +748,22 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
     }
 
     let mut feats = crate::research::Scalars::new();
+    if cfg.features {
+        let raws: Vec<Raw> = segments.iter().filter_map(|s| s.raw.clone()).collect();
+        if !raws.is_empty() {
+            let tb = Instant::now();
+            ctx.ls("Brain-heart coupling: computing windowed EEG network metrics and HRV (SD1/SD2).", Some(pid), None, "INFO");
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::research::write_brain_heart_features(&ctx.feat, pid, &raws, cfg.step_sec as f64)
+            }))
+            .unwrap_or_else(|_| Err(anyhow!("panic in brain-heart coupling")));
+            match r {
+                Ok(v) => feats.extend(v),
+                Err(e) => ctx.ls(&format!("Brain-heart coupling: error: {e}"), Some(pid), None, "WARNING"),
+            }
+            ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: brain-heart coupling {:.2}s", tb.elapsed().as_secs_f64()));
+        }
+    }
     // HEP stage on the (single) longest cleaned segment.
     if let Some(seg) = segments.into_iter().max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start))) {
         row.staging_electrode = seg.electrode.clone();

@@ -67,6 +67,35 @@ enum Cmd {
         #[arg(short, long)]
         quiet: bool,
     },
+    /// Whole-recording cleaning + feature extraction (port of edf_cleaning.py): every EDF is cut
+    /// into 60-minute chunks, cleaned with clean_mne_raw and summarised by eeg_data_to_features.
+    Recordings {
+        /// EDF files or directories (searched recursively).
+        #[arg(required = true)]
+        edf: Vec<PathBuf>,
+        #[arg(short, long, default_value = "rust_hep_output")]
+        out: PathBuf,
+        /// Project name (default: derived from the first input like the stage pipeline).
+        #[arg(long)]
+        project: Option<String>,
+        /// eeg_data_to_features window size (s).
+        #[arg(long, default_value_t = 5.0)]
+        window_size_sec: f64,
+        /// eeg_data_to_features minimum duration (s).
+        #[arg(long, default_value_t = 5.0)]
+        min_duration_sec: f64,
+        /// Do not write the cleaned EEG parquet per chunk.
+        #[arg(long)]
+        no_cleaned: bool,
+        /// Do not write the per-window MPF / PSWE / PSD tables.
+        #[arg(long)]
+        no_windows: bool,
+        /// Files processed in parallel.
+        #[arg(short, long, default_value_t = 1)]
+        jobs: usize,
+        #[arg(short, long)]
+        quiet: bool,
+    },
     /// (Re)generate <out>/dashboard.html from existing results.
     Dashboard {
         #[arg(short, long, default_value = "rust_hep_output")]
@@ -130,6 +159,20 @@ fn main() -> Result<()> {
             }
             let p = dashboard::write(&out, None)?;
             println!("Dashboard: {}", p.display());
+        }
+        Cmd::Recordings { edf, out, project, window_size_sec, min_duration_sec, no_cleaned, no_windows, jobs, quiet } => {
+            std::fs::create_dir_all(&out)?;
+            cobrad_hep::recordings::run(&cobrad_hep::recordings::RecordingsConfig {
+                inputs: edf,
+                out,
+                project,
+                window_size_sec,
+                min_duration_sec,
+                write_cleaned: !no_cleaned,
+                write_windows: !no_windows,
+                jobs: jobs.max(1),
+                quiet,
+            })?;
         }
         Cmd::Dashboard { out, refresh } => {
             let p = dashboard::write(&out, refresh)?;

@@ -259,3 +259,25 @@ pub fn write_ica_features(fd: &FeatureDirs, pid: &str, rep: &crate::ica::IcaRepo
         ("ica_max_ecg_score".into(), rep.ecg_scores.iter().map(|v| v.abs()).fold(f64::NAN, f64::max)),
     ])
 }
+
+/// `compute_brain_heart_coupling(data_all, patient_id, step_sec)` over the patient's cleaned
+/// segments, written in the `HEP_parquet_generation` layout
+/// (`features/brain_heart/<project>_<stage>/<pid>_<stage>_results_<band>.parquet`).
+/// Returns `bhc_<band>_<column>` scalars (mean over windows) and `bhc_<band>_n_windows`.
+pub fn write_brain_heart_features(fd: &FeatureDirs, pid: &str, raws: &[Raw], step_sec: f64) -> Result<Scalars> {
+    use crate::features::brain_heart as bh;
+    let tables = bh::compute_brain_heart_coupling(raws, pid, step_sec)?;
+    bh::write_results(&fd.root.join("brain_heart"), &fd.project, &fd.stage, pid, &tables)?;
+    let mut s = Scalars::new();
+    for (band, _, _) in bh::BANDS.iter() {
+        let empty = bh::BandTable::default();
+        let t = tables.get(*band).unwrap_or(&empty);
+        s.push((format!("bhc_{band}_n_windows"), t.n_rows() as f64));
+        for (k, c) in bh::COLUMNS.iter().enumerate() {
+            let v: Vec<f64> = t.rows.iter().map(|r| r[k]).filter(|x| x.is_finite()).collect();
+            let m = if v.is_empty() { f64::NAN } else { v.iter().sum::<f64>() / v.len() as f64 };
+            s.push((format!("bhc_{band}_{c}"), m));
+        }
+    }
+    Ok(s)
+}
