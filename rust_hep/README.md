@@ -112,7 +112,7 @@ segments are reduced to the longest one.
 * `src/bin/*check.rs` compare each Rust stage with those dumps.
 
 See `VALIDATION.md` for the full results. In summary, on every test recording and stage the discrete
-decisions and the log lines are identical to Python. The cleaned segments and HEP waveforms differ by at most 5e-15
+decisions and the log lines are identical to Python. The cleaned segments are bit-identical, and the HEP waveforms differ by at most 4e-15
 relative, and the full pipeline runs 2.5 to 4.4 times faster than Python.
 
 Reading segment metadata from Python: `pyarrow.parquet.read_metadata(path).metadata` gives `cobrad.sfreq`,
@@ -126,4 +126,4 @@ Reading segment metadata from Python: `pyarrow.parquet.read_metadata(path).metad
 * mimalloc is the global allocator. The overlap-add filter allocates large FFT buffers, and glibc's
   mmap/munmap for those made parallel filtering about 3 times slower.
 * The FFT is a pocketfft port that produces exactly scipy's results, which keeps decisions such as YASA's
-  zero-crossing features identical. It is about 2 to 3 times slower than rustfft, which is the cost of bit-exactness.
+  zero-crossing features identical. It covers every length, including generic radix and Bluestein, and matches scipy bit-for-bit on 196 tested lengths. It is about 2 to 7 times slower than realfft, which is the cost of bit-exactness.

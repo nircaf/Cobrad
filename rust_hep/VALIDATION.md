@@ -33,6 +33,19 @@ patient summaries) are identical to Python's log, line for line.
 
 `--jobs 2` gives the same outputs; MULTI drops to 16.9 s.
 
+**Update: the cleaned segments are now bit-identical.** Two fixes made this possible. The pocketfft
+port now covers every FFT length (generic radix passes and Bluestein), so the 500 Hz resample no
+longer falls back to rustfft. `np_sum` now uses numpy's 8192-element blocked pairwise reduction.
+
+| Recording | Stage | Segment max rel. diff | HEP / ECG-HEP max rel. diff | Rust |
+|---|---|---|---|---|
+| SYN-001 | light_sleep | **0** (bit-identical) | 3.6e-15 / 3.1e-15 | 4.0 s |
+| MULTI-001 + MULTI-002 | light_sleep | **0** (bit-identical, both) | 2.9e-15 / 2.8e-15 | 11.8 s |
+
+YASA features, probabilities and labels on MULTI-001 are now bit-identical too (before this, `nzc`
+differed by 1 in some epochs and the probabilities by up to 6e-3). The remaining HEP differences of
+about 3e-15 come from the HEP stage's own reductions.
+
 ## Per-stage checks (by each porting step; tools in `src/bin/*_check.rs`)
 
 * **Preprocessing** (EDF read, line-frequency detection, notch, band-pass, resample to 256 Hz, rename): bit-identical to MNE.
@@ -158,7 +171,8 @@ and by the `cobrad-hep recordings` CLI.
 | 0345-042 (65 min, 200 Hz, 19 EEG) | 2 chunks | identical (478) | 5.5e-13 (skewness) | 38 s | 494 s |
 | SYN-001 (>60 min) | 2 chunks | identical (317) | 5.9e-12 (kurtosis) | 31 s | 388 s |
 
-  The remaining differences come from the 1e-15 cleaning differences propagating through higher moments. Channel means of zero-mean cleaned EEG are rounding noise, so they are scored relative to the channel standard deviation (worst 2.5e-16).
+  Those differences came from the 1e-15 cleaning differences propagating through higher moments. Since the
+  `np_sum` / FFT fixes, the FEAT-001 row is **bit-identical** (all 314 columns, worst relative diff 0). Channel means of zero-mean cleaned EEG are rounding noise, so they are scored relative to the channel standard deviation (worst 2.5e-16).
 
 ## Research tables written by the pipeline
 

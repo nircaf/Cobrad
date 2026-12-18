@@ -333,10 +333,14 @@ thread_local! {
     static PLANS: RefCell<HashMap<usize, Option<Rc<Plan>>>> = RefCell::new(HashMap::new());
 }
 
-/// `np.abs(np.fft.fft(x))` for real x, bit-exact when the c2c plan is covered; None otherwise.
+/// `np.abs(np.fft.fft(x))` for real x, bit-exact for every length (always Some).
 pub fn fft_abs_real(x: &[f64]) -> Option<Vec<f64>> {
     let n = x.len();
-    let plan = PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| Plan::new(n).map(Rc::new)).clone())?;
+    let Some(plan) = PLANS.with(|p| p.borrow_mut().entry(n).or_insert_with(|| Plan::new(n).map(Rc::new)).clone()) else {
+        // pass7/pass11/generic/Bluestein lengths: the full pocketfft c2c port (also bit-exact)
+        let c: Vec<rustfft::num_complex::Complex64> = x.iter().map(|&v| rustfft::num_complex::Complex64::new(v, 0.0)).collect();
+        return Some(crate::yasa::pocketfft::cfft(&c, true, 1.0).iter().map(|z| np_cabs(z.re, z.im)).collect());
+    };
     let mut c: Vec<C> = x.iter().map(|&v| C { r: v, i: 0.0 }).collect();
     plan.exec(&mut c);
     Some(c.iter().map(|z| np_cabs(z.r, z.i)).collect())
