@@ -41,6 +41,8 @@ pub struct RunConfig {
     pub skip_hep: bool,
     /// Write the research feature tables (features/<family>/...) and research_table.
     pub features: bool,
+    /// Also run the ICA HEP variant (hep_ica/, features/ica/).
+    pub ica: bool,
     pub quiet: bool,
     pub dashboard: bool,
 }
@@ -111,6 +113,7 @@ struct Ctx<'a> {
     project: String,
     seg_dir: PathBuf,
     hep_dir: PathBuf,
+    hep_ica_dir: PathBuf,
     res_dir: PathBuf,
     tracker: Mutex<RunStatusTracker>,
     summary: Mutex<BTreeMap<String, SummaryRow>>,
@@ -207,6 +210,7 @@ pub fn run(cfg: &RunConfig) -> Result<()> {
         log: &log,
         seg_dir: cfg.out.join("segments").join(&project).join(&cfg.stage),
         hep_dir: cfg.out.join("hep").join(&project).join(&cfg.stage),
+        hep_ica_dir: cfg.out.join("hep_ica").join(&project).join(&cfg.stage),
         tracker: Mutex::new(RunStatusTracker::load(&res_dir.join("run_status.json"))),
         summary: Mutex::new(
             std::fs::read_to_string(res_dir.join("summary.json"))
@@ -788,6 +792,40 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
                 if !cfg.skip_hep {
                     let th = Instant::now();
                     ctx.ls("HEP: computing heartbeat-evoked potentials.", Some(pid), None, "INFO");
+                    if cfg.ica {
+                        let ti = Instant::now();
+                        ctx.ls("HEP (ICA): removing ECG components with ICA and computing heartbeat-evoked potentials.", Some(pid), None, "INFO");
+                        let rc = r.clone();
+                        let hr = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stages::hep_ica(rc, pid)))
+                            .unwrap_or_else(|_| Err(anyhow!("panic in ICA HEP computation")));
+                        match hr {
+                            Ok((h, rep)) => {
+                                if let Some(rep) = &rep {
+                                    for m in &rep.messages {
+                                        ctx.ls(&format!("HEP (ICA): {m}"), Some(pid), None, "INFO");
+                                    }
+                                    if cfg.features {
+                                        match crate::research::write_ica_features(&ctx.feat, pid, rep) {
+                                            Ok(v) => feats.extend(v),
+                                            Err(e) => feat_err("ica", e),
+                                        }
+                                    }
+                                }
+                                match h {
+                                    Some(h) => {
+                                        let p = ctx.hep_ica_dir.join(format!("{pid}.parquet"));
+                                        match write_hep(&p, &ctx.project, stage, pid, &h) {
+                                            Ok(()) => ctx.ls(&format!("HEP (ICA): saved {} channel averages to {}", h.ch_names.len(), p.display()), Some(pid), None, "INFO"),
+                                            Err(e) => ctx.ls(&format!("HEP (ICA): failed to write parquet: {e}"), Some(pid), None, "ERROR"),
+                                        }
+                                    }
+                                    None => ctx.ls("HEP (ICA): no result (insufficient R-peaks / ECG).", Some(pid), None, "WARNING"),
+                                }
+                            }
+                            Err(e) => ctx.ls(&format!("HEP (ICA): error: {e}"), Some(pid), None, "ERROR"),
+                        }
+                        ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: ICA HEP {:.2}s", ti.elapsed().as_secs_f64()));
+                    }
                     let hr = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stages::hep(r, pid)))
                         .unwrap_or_else(|_| Err(anyhow!("panic in HEP computation")));
                     row.seconds_hep = th.elapsed().as_secs_f64();

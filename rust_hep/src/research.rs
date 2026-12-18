@@ -212,3 +212,50 @@ fn write_csv(path: &Path, t: &Table) -> Result<()> {
     std::fs::write(path, out)?;
     Ok(())
 }
+
+/// ICLabel class order of `mne_icalabel` (probability columns).
+pub const ICLABEL_CLASSES: [&str; 7] = ["brain", "muscle artifact", "eye blink", "heart beat", "line noise", "channel noise", "other"];
+
+/// ICA ECG-removal report of the `apply_ica=True` HEP variant: one row per component
+/// (`features/ica/<project>/<stage>/<pid>_ica_components.parquet`). Returns `ica_*` scalars.
+pub fn write_ica_features(fd: &FeatureDirs, pid: &str, rep: &crate::ica::IcaReport) -> Result<Scalars> {
+    let n = rep.n_components.max(rep.ecg_scores.len()).max(rep.iclabel_labels.len());
+    let mut t = Table::new("ICA components of the ECG-artifact removal (picard + find_bads_ecg + ICLabel) before HEP averaging");
+    t.push("project", "", Col::Str(vec![fd.project.clone(); n]));
+    t.push("stage", "", Col::Str(vec![fd.stage.clone(); n]));
+    t.push("patient_id", "", Col::Str(vec![pid.to_string(); n]));
+    t.push("component", "index", Col::I64((0..n as i64).collect()));
+    t.push("ecg_score", "pearson r", Col::F64N((0..n).map(|i| rep.ecg_scores.get(i).copied().unwrap_or(f64::NAN)).collect()));
+    t.push("is_ecg", "", Col::Bool((0..n).map(|i| rep.ecg_inds.contains(&i)).collect()));
+    t.push("iclabel_label", "", Col::StrN((0..n).map(|i| rep.iclabel_labels.get(i).cloned()).collect()));
+    t.push(
+        "iclabel_max_proba",
+        "probability",
+        Col::F64N((0..n).map(|i| rep.iclabel_max_proba.get(i).map_or(f64::NAN, |v| *v as f64)).collect()),
+    );
+    for (k, c) in ICLABEL_CLASSES.iter().enumerate() {
+        t.push(
+            &format!("proba_{}", c.replace(' ', "_")),
+            "probability",
+            Col::F64N((0..n).map(|i| rep.iclabel_proba.get(i).map_or(f64::NAN, |p| p[k] as f64)).collect()),
+        );
+    }
+    t.push("excluded", "", Col::Bool((0..n).map(|i| rep.excluded.contains(&i)).collect()));
+    let meta = vec![
+        ("cobrad.ica_method".to_string(), rep.method.clone()),
+        ("cobrad.ica_applied".to_string(), rep.applied.to_string()),
+        ("cobrad.ica_skipped".to_string(), rep.skipped.clone().unwrap_or_default()),
+        ("cobrad.ica_error".to_string(), rep.error.clone().unwrap_or_default()),
+        ("cobrad.ica_messages".to_string(), rep.messages.join("\n")),
+    ];
+    t.write(&fd.dir("ica")?.join(format!("{pid}_ica_components.parquet")), &meta)?;
+    Ok(vec![
+        ("ica_applied".into(), if rep.applied { 1.0 } else { 0.0 }),
+        ("ica_n_components".into(), rep.n_components as f64),
+        ("ica_n_iter".into(), rep.n_iter as f64),
+        ("ica_converged".into(), if rep.converged { 1.0 } else { 0.0 }),
+        ("ica_n_ecg_components".into(), rep.ecg_inds.len() as f64),
+        ("ica_n_excluded".into(), rep.excluded.len() as f64),
+        ("ica_max_ecg_score".into(), rep.ecg_scores.iter().map(|v| v.abs()).fold(f64::NAN, f64::max)),
+    ])
+}
