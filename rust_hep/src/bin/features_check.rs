@@ -65,6 +65,18 @@ impl Stats {
             self.failures.push(format!("{name}: rust {a:e} python {b:e} rel {r:e}"));
         }
     }
+    fn scaled(&mut self, fam: &str, name: &str, a: f64, b: f64, scale: f64) {
+        let r = if a == b { 0.0 } else { (a - b).abs() / scale.abs() };
+        let e = self.fam.entry(fam.to_string()).or_insert((0, 0, 0.0));
+        e.0 += 1;
+        if a.to_bits() == b.to_bits() {
+            e.1 += 1;
+        }
+        e.2 = e.2.max(r);
+        if !(r <= 1e-9) {
+            self.failures.push(format!("{name}: rust {a:e} python {b:e} |diff|/std {r:e}"));
+        }
+    }
     fn exact(&mut self, name: &str, ok: bool, msg: String) {
         let e = self.fam.entry(family(name)).or_insert((0, 0, 0.0));
         e.0 += 1;
@@ -248,8 +260,40 @@ fn compare_rows(rust: &[(String, DataType, PyVal)], py: &[(String, DataType, PyV
         st.exact("<column order>", rk == pk, format!("column {i}: rust {rk} python {pk}"));
         st.exact("<arrow type>", rt == pt, format!("{pk}: type rust {rt:?} python {pt:?}"));
         match (rv, pv) {
-            (PyVal::Float(a), PyVal::Float(b)) => st.num(pk, *a, *b),
+            (PyVal::Float(a), PyVal::Float(b)) => {
+                // Channel means of the (high-passed, ~zero-mean) cleaned signal are pure rounding
+                // noise (~1e-22 V vs a std of ~1e-5 V); a relative diff is meaningless there, so
+                // these columns are scored as |diff| / std of the same channel.
+                if let Some(std_key) = mean_scale_key(pk) {
+                    let s = py.iter().find(|c| c.0 == std_key).and_then(|c| if let PyVal::Float(v) = c.2 { Some(v) } else { None });
+                    if let Some(s) = s {
+                        st.scaled(&format!("{} (|diff|/std)", family(pk)), pk, *a, *b, s);
+                        continue;
+                    }
+                }
+                st.num(pk, *a, *b)
+            }
             (a, b) => st.exact(pk, a == b, format!("{pk}: rust {a:?} python {b:?}")),
+        }
+    }
+}
+
+fn mean_scale_key(k: &str) -> Option<String> {
+    if k == "overall_mean" {
+        Some("overall_std".into())
+    } else {
+        k.strip_prefix("mean_EEG ").map(|ch| format!("std_EEG {ch}"))
+    }
+}
+
+/// Features computed by Rust from the *Python* cleaned chunk vs the Python parquet row: isolates
+/// `eeg_data_to_features` from ulp-level differences in the cleaning pipeline.
+fn compare_features_on_py_chunk(f: &features::EegFeatures, py: &[(String, DataType, PyVal)], st: &mut Stats) {
+    for (k, v) in &f.meta {
+        match py.iter().find(|c| &c.0 == k) {
+            Some((_, _, PyVal::Float(b))) => st.num(k, *v, *b),
+            Some((_, _, PyVal::Int(b))) => st.exact(k, *v == *b as f64, format!("{k}: rust {v} python {b}")),
+            other => st.exact(k, false, format!("{k}: python {other:?}")),
         }
     }
 }
@@ -271,6 +315,7 @@ fn cmd_recording(proj: &Path, pyw: &Path, out: &Path, files: Option<Vec<String>>
     let mut all_ok = true;
     let mut rows_st = Stats::default();
     let mut seg_st = Stats::default();
+    let mut pyc_st = Stats::default();
     for edf in &edfs {
         let t0 = std::time::Instant::now();
         let rows = process_recording(edf, &project, &opts).expect("process_recording");
@@ -323,6 +368,13 @@ fn cmd_recording(proj: &Path, pyw: &Path, out: &Path, files: Option<Vec<String>>
                 }
                 let r_ = if scale > 0.0 { m / scale } else { m };
                 println!("    cleaned chunk vs python pickle: max |diff| / max |x| = {r_:.2e}");
+                let fp = eeg_data_to_features(&b, 5.0, 5.0).expect("features on python chunk");
+                let mut st1 = Stats::default();
+                compare_features_on_py_chunk(&fp, &pr, &mut st1);
+                let nb: usize = st1.fam.values().map(|v| v.1).sum();
+                let nn: usize = st1.fam.values().map(|v| v.0).sum();
+                println!("    features(rust) on python cleaned chunk vs python row: {nb}/{nn} bit-exact, failures {}", st1.failures.len());
+                compare_features_on_py_chunk(&fp, &pr, &mut pyc_st);
                 let e = seg_st.fam.entry("cleaned data: max|diff|/max|x|".into()).or_insert((0, 0, 0.0));
                 e.0 += 1;
                 if m == 0.0 {
@@ -338,6 +390,7 @@ fn cmd_recording(proj: &Path, pyw: &Path, out: &Path, files: Option<Vec<String>>
     all_ok &= rows_st.print("recording rows (all files / chunks)");
     if !seg_st.fam.is_empty() {
         all_ok &= seg_st.print("cleaned chunks");
+        all_ok &= pyc_st.print("features (rust) on the python cleaned chunk vs python row");
     }
     all_ok
 }
