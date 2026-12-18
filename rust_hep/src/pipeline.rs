@@ -97,6 +97,10 @@ struct Segment {
     electrode: String,
     start: f64,
     end: f64,
+    /// YASA outcome (fresh runs only; None when the segment was loaded from disk)
+    staging: Option<crate::yasa::StagingOutcome>,
+    /// clean_mne_raw report (fresh runs only)
+    clean_report: Option<crate::clean::CleanReport>,
 }
 
 struct Ctx<'a> {
@@ -392,7 +396,8 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
     ctx.ls("Stage 5/6: running YASA sleep staging and searching for a valid segment.", Some(pid), fp, "INFO");
 
     let tp = Instant::now();
-    let st = stages::stage(raw, stage, cfg.n1_duration_min)?;
+    let mut st = stages::stage(raw, stage, cfg.n1_duration_min)?;
+    let staging_outcome = std::mem::replace(&mut st.outcome, empty_outcome());
     ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: yasa staging {:.2}s", tp.elapsed().as_secs_f64()));
     ctx.log.debug(&format!("[{stage}] EOG channel: {}", st.eog_name.clone().unwrap_or("None".into())));
     ctx.log.debug(&format!("[{stage}] EMG channel: {}", st.emg_name.clone().unwrap_or("None".into())));
@@ -483,7 +488,8 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
             "INFO",
         );
         let tp = Instant::now();
-        let cleaned = stages::clean(seg, &file.to_string_lossy())?;
+        let (cleaned, clean_report) = stages::clean_with_report(seg, &file.to_string_lossy());
+        let cleaned = cleaned?;
         ctx.log.debug(&format!("[{stage}] [patient={pid}] timing: clean_mne_raw {:.2}s", tp.elapsed().as_secs_f64()));
         match &cleaned {
             Some(c) => {
@@ -521,7 +527,16 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
             fp,
             "INFO",
         );
-        Ok(Segment { raw: cleaned, path: written, source: file.to_string_lossy().to_string(), electrode: sel.electrode.clone(), start, end })
+        Ok(Segment {
+            raw: cleaned,
+            path: written,
+            source: file.to_string_lossy().to_string(),
+            electrode: sel.electrode.clone(),
+            start,
+            end,
+            staging: Some(staging_outcome),
+            clean_report: Some(clean_report),
+        })
     })();
     match res {
         Ok(s) => Ok(FileOutcome::Segment(s)),
@@ -529,6 +544,25 @@ fn process_file(ctx: &Ctx, pid: &str, file: &Path) -> Result<FileOutcome> {
             ctx.ls(&format!("Error processing segment {start:.1}s-{end:.1}s: {e}"), Some(pid), fp, "ERROR");
             Err(anyhow!("__segment_error__"))
         }
+    }
+}
+
+fn empty_outcome() -> crate::yasa::StagingOutcome {
+    crate::yasa::StagingOutcome {
+        eog_name: None,
+        emg_name: None,
+        candidates: vec![],
+        results: vec![],
+        minimum_usable_streak: 0,
+        min_stage_epochs: 0,
+        tried_electrodes: vec![],
+        chosen: None,
+        raw_staged: None,
+        predicted_stages: None,
+        smooth_stages: None,
+        stage_segments: vec![],
+        segment: None,
+        failure: None,
     }
 }
 
@@ -608,6 +642,8 @@ fn process_patient(ctx: &Ctx, pid: &str, files: &[PathBuf]) {
                         electrode: g("cobrad.staging_electrode"),
                         start: g("cobrad.segment_start_s").parse().unwrap_or(f64::NAN),
                         end: g("cobrad.segment_end_s").parse().unwrap_or(f64::NAN),
+                        staging: None,
+                        clean_report: None,
                     });
                     stats.successful += 1;
                     ctx.ls("Loaded cleaned stage segment from parquet.", Some(pid), Some(p), "INFO");

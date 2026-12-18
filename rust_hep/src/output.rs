@@ -285,3 +285,200 @@ pub fn write_summary(path: &Path, rows: &[SummaryRow]) -> Result<()> {
         .collect();
     write_batch(path, RecordBatch::try_new(Arc::new(Schema::new(fields)), cols)?, vec![])
 }
+
+/// One column of a generic table.
+#[derive(Clone, Debug)]
+pub enum Col {
+    F64(Vec<f64>),
+    I64(Vec<i64>),
+    Str(Vec<String>),
+    Bool(Vec<bool>),
+}
+
+impl Col {
+    pub fn len(&self) -> usize {
+        match self {
+            Col::F64(v) => v.len(),
+            Col::I64(v) => v.len(),
+            Col::Str(v) => v.len(),
+            Col::Bool(v) => v.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Generic column-oriented table (column order preserved). NaN in F64 columns is written as null.
+#[derive(Clone, Debug, Default)]
+pub struct Table {
+    pub cols: Vec<(String, Col)>,
+    pub meta: Vec<(String, String)>,
+}
+
+impl Table {
+    pub fn new() -> Table {
+        Table::default()
+    }
+    pub fn n_rows(&self) -> usize {
+        self.cols.first().map(|c| c.1.len()).unwrap_or(0)
+    }
+    pub fn push(&mut self, name: &str, c: Col) -> &mut Self {
+        self.cols.push((name.to_string(), c));
+        self
+    }
+    pub fn f64(&mut self, name: &str, v: Vec<f64>) -> &mut Self {
+        self.push(name, Col::F64(v))
+    }
+    pub fn i64(&mut self, name: &str, v: Vec<i64>) -> &mut Self {
+        self.push(name, Col::I64(v))
+    }
+    pub fn str(&mut self, name: &str, v: Vec<String>) -> &mut Self {
+        self.push(name, Col::Str(v))
+    }
+    pub fn bool(&mut self, name: &str, v: Vec<bool>) -> &mut Self {
+        self.push(name, Col::Bool(v))
+    }
+    /// Prepend constant identifier columns (e.g. project/stage/patient_id).
+    pub fn with_ids(mut self, ids: &[(&str, &str)]) -> Table {
+        let n = self.n_rows();
+        let mut cols: Vec<(String, Col)> = ids.iter().map(|(k, v)| (k.to_string(), Col::Str(vec![v.to_string(); n]))).collect();
+        cols.extend(self.cols.drain(..));
+        self.cols = cols;
+        self
+    }
+    /// Concatenate tables with identical schemas (column names and kinds).
+    pub fn concat(tables: Vec<Table>) -> Result<Table> {
+        let mut it = tables.into_iter().filter(|t| !t.cols.is_empty());
+        let Some(mut out) = it.next() else { return Ok(Table::default()) };
+        for t in it {
+            anyhow::ensure!(t.cols.len() == out.cols.len(), "schema mismatch in concat");
+            for ((n1, c1), (n2, c2)) in out.cols.iter_mut().zip(t.cols) {
+                anyhow::ensure!(*n1 == n2, "column mismatch {n1} vs {n2}");
+                match (c1, c2) {
+                    (Col::F64(a), Col::F64(b)) => a.extend(b),
+                    (Col::I64(a), Col::I64(b)) => a.extend(b),
+                    (Col::Str(a), Col::Str(b)) => a.extend(b),
+                    (Col::Bool(a), Col::Bool(b)) => a.extend(b),
+                    _ => anyhow::bail!("column kind mismatch for {n2}"),
+                }
+            }
+        }
+        Ok(out)
+    }
+    pub fn write(&self, path: &Path) -> Result<()> {
+        let n = self.n_rows();
+        let mut fields = vec![];
+        let mut arrays: Vec<ArrayRef> = vec![];
+        for (name, c) in &self.cols {
+            anyhow::ensure!(c.len() == n, "column {name} has {} rows, expected {n}", c.len());
+            match c {
+                Col::F64(v) => {
+                    fields.push(Field::new(name, DataType::Float64, true));
+                    arrays.push(Arc::new(Float64Array::from(v.iter().map(|x| if x.is_nan() { None } else { Some(*x) }).collect::<Vec<_>>())));
+                }
+                Col::I64(v) => {
+                    fields.push(Field::new(name, DataType::Int64, false));
+                    arrays.push(Arc::new(Int64Array::from(v.clone())));
+                }
+                Col::Str(v) => {
+                    fields.push(Field::new(name, DataType::Utf8, false));
+                    arrays.push(Arc::new(StringArray::from(v.clone())));
+                }
+                Col::Bool(v) => {
+                    fields.push(Field::new(name, DataType::Boolean, false));
+                    arrays.push(Arc::new(BooleanArray::from(v.clone())));
+                }
+            }
+        }
+        let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), arrays)?;
+        write_batch(path, batch, self.meta.clone())
+    }
+}
+
+/// Merge one-row tables keyed by `key` column into a wide table (outer join on key, union of columns,
+/// first-seen column order; missing values -> NaN / "" / false / 0).
+pub fn wide_merge(rows: &[Vec<(String, Col)>]) -> Table {
+    let mut order: Vec<(String, u8)> = vec![];
+    for r in rows {
+        for (n, c) in r {
+            let k = match c {
+                Col::F64(_) => 0,
+                Col::I64(_) => 1,
+                Col::Str(_) => 2,
+                Col::Bool(_) => 3,
+            };
+            if !order.iter().any(|(m, _)| m == n) {
+                order.push((n.clone(), k));
+            }
+        }
+    }
+    let mut t = Table::new();
+    for (n, k) in &order {
+        let get = |r: &Vec<(String, Col)>| r.iter().find(|(m, _)| m == n).map(|(_, c)| c.clone());
+        match k {
+            0 => {
+                let v = rows.iter().map(|r| match get(r) { Some(Col::F64(v)) => v[0], Some(Col::I64(v)) => v[0] as f64, _ => f64::NAN }).collect();
+                t.f64(n, v);
+            }
+            1 => {
+                let v = rows.iter().map(|r| match get(r) { Some(Col::I64(v)) => v[0], _ => 0 }).collect();
+                t.i64(n, v);
+            }
+            2 => {
+                let v = rows.iter().map(|r| match get(r) { Some(Col::Str(v)) => v[0].clone(), _ => String::new() }).collect();
+                t.str(n, v);
+            }
+            _ => {
+                let v = rows.iter().map(|r| match get(r) { Some(Col::Bool(v)) => v[0], _ => false }).collect();
+                t.bool(n, v);
+            }
+        }
+    }
+    t
+}
+
+/// Read any flat parquet (Float64/Int64/Utf8/Boolean columns) into a `Table`.
+pub fn read_table(path: &Path) -> Result<Table> {
+    use arrow::array::Array;
+    let f = std::fs::File::open(path).with_context(|| format!("open {:?}", path))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(f)?;
+    let meta: Vec<(String, String)> = builder
+        .metadata()
+        .file_metadata()
+        .key_value_metadata()
+        .map(|v| v.iter().filter(|k| k.key != "ARROW:schema").map(|k| (k.key.clone(), k.value.clone().unwrap_or_default())).collect())
+        .unwrap_or_default();
+    let mut tables = vec![];
+    for b in builder.build()? {
+        let b = b?;
+        let mut t = Table::new();
+        for (i, field) in b.schema().fields().iter().enumerate() {
+            let a = b.column(i);
+            let n = field.name();
+            match field.data_type() {
+                DataType::Float64 => {
+                    let x = a.as_any().downcast_ref::<Float64Array>().unwrap();
+                    t.f64(n, (0..x.len()).map(|j| if x.is_null(j) { f64::NAN } else { x.value(j) }).collect());
+                }
+                DataType::Int64 => {
+                    let x = a.as_any().downcast_ref::<Int64Array>().unwrap();
+                    t.i64(n, (0..x.len()).map(|j| x.value(j)).collect());
+                }
+                DataType::Utf8 => {
+                    let x = a.as_any().downcast_ref::<StringArray>().unwrap();
+                    t.str(n, (0..x.len()).map(|j| x.value(j).to_string()).collect());
+                }
+                DataType::Boolean => {
+                    let x = a.as_any().downcast_ref::<BooleanArray>().unwrap();
+                    t.bool(n, (0..x.len()).map(|j| x.value(j)).collect());
+                }
+                _ => {}
+            }
+        }
+        tables.push(t);
+    }
+    let mut t = Table::concat(tables)?;
+    t.meta = meta;
+    Ok(t)
+}

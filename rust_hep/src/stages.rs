@@ -29,6 +29,8 @@ pub struct Staging {
     pub eog_name: Option<String>,
     pub emg_name: Option<String>,
     pub selected: Option<StagingOk>,
+    /// Full staging outcome (raw_staged moved into `selected`); used for the hypnogram tables.
+    pub outcome: crate::yasa::StagingOutcome,
 }
 
 /// HEP outputs of one cleaned segment (6_hep_group_comparison._process_patient_worker).
@@ -74,11 +76,18 @@ pub fn stage(raw: Raw, stage: &str, n1_duration_min: u32) -> Result<Staging> {
         }),
         _ => None,
     };
-    Ok(Staging { candidates: o.candidates.clone(), results, eog_name: o.eog_name.clone(), emg_name: o.emg_name.clone(), selected })
+    Ok(Staging { candidates: o.candidates.clone(), results, eog_name: o.eog_name.clone(), emg_name: o.emg_name.clone(), selected, outcome: o })
 }
 
 pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
     crate::clean::clean_mne_raw(raw, filename)
+}
+
+/// `clean` that also returns the cleaning report (bad channels, PREP, AutoReject) for the QC tables.
+pub fn clean_with_report(raw: Raw, filename: &str) -> (Result<Option<Raw>>, crate::clean::CleanReport) {
+    let mut rep = crate::clean::CleanReport::default();
+    let r = crate::clean::clean_mne_raw_with(raw, filename, &crate::clean::CleanOptions::default(), &mut rep);
+    (r, rep)
 }
 
 pub fn hep(raw: Raw, patient_id: &str) -> Result<Option<HepOut>> {
