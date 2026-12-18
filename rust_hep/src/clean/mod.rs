@@ -71,6 +71,10 @@ pub struct CleanReport {
     pub fixbad_noisy: Option<NoisyResult>,
     pub fixbad_noisy_error: Option<String>,
     pub fixbad_bad_stat: Vec<String>,
+    /// robust z-scores (0.6745 (x - median) / MAD) of per-channel std / peak-to-peak used for
+    /// `fixbad_bad_stat` (|z| > 5), in `eeg_names` order
+    pub fixbad_std_z: Vec<f64>,
+    pub fixbad_ptp_z: Vec<f64>,
     pub fixbad_bads: Vec<String>,
     pub fixbad_interp_error: Option<String>,
     pub fixbad_out: Vec<Vec<f64>>,
@@ -146,6 +150,8 @@ fn fix_bad_eeg_channels(
         }
     }
     rep.fixbad_bad_stat = bad_stat.iter().cloned().collect();
+    rep.fixbad_std_z = zs.clone();
+    rep.fixbad_ptp_z = zp.clone();
     let bad_all: Vec<String> = bad_pyprep.union(&bad_stat).filter(|c| names.contains(c)).cloned().collect();
     let mut out = data;
     if let Err(e) = interp::interpolate_bads_raw(&mut out, &names, &vec![true; names.len()], &bad_all, &pos) {

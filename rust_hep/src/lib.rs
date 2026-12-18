@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod discovery;
 pub mod dsp;
 pub mod edf;
+pub mod features;
 pub mod hep;
 pub mod logging;
 pub mod npy;
