@@ -233,3 +233,22 @@ pub fn write_hypnogram(path: &Path, project: &str, stage: &str, pid: &str, out: 
 pub fn write_sleep_stats(path: &Path, project: &str, stage: &str, pid: &str, out: &StagingOutcome) -> Result<()> {
     stats_table(project, stage, pid, &sleep_stats_rows(out)).write(path, &[])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_statistics_matches_yasa() {
+        // yasa.sleep_statistics(np.array([0,0,1,2,2,0,4,3,0]), sf_hyp=1/30)
+        let s = sleep_statistics(&[0, 0, 1, 2, 2, 0, 4, 3, 0], 1.0 / 30.0);
+        let want = [
+            4.5, 3.0, 0.5, 2.5, 0.5, 1.0, 0.5, 0.5, 2.0, 1.0, 1.0, 1.5, 3.5, 3.0, 20.0, 40.0, 20.0, 20.0, 80.0, 55.55555555555556,
+            83.33333333333333,
+        ];
+        for ((k, v), w) in s.iter().zip(want) {
+            assert_eq!(*v, w, "{k}");
+        }
+        assert!(sleep_statistics(&[0, 0, 0], 1.0 / 30.0).iter().all(|(_, v)| v.is_nan()));
+    }
+}

@@ -960,3 +960,29 @@ pub fn write_hrv(path: &Path, rows: &[(String, String, String, HrvResult)]) -> R
 pub fn write_beats(path: &Path, project: &str, stage: &str, pid: &str, b: &BeatTable) -> Result<()> {
     beat_table_parquet(project, stage, pid, b).write(path, &[])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arange_like_numpy() {
+        // len(np.arange(0.3, 10.31, 0.01)) == 1001
+        assert_eq!(np_arange(0.3, 10.31, 0.01).len(), 1001);
+    }
+
+    #[test]
+    fn quadratic_spline_reproduces_quadratics() {
+        let x: Vec<f64> = (0..12).map(|i| i as f64 * 0.7 + (i as f64).sqrt() * 0.1).collect();
+        let q = |v: f64| 2.0 * v * v - 3.0 * v + 1.5;
+        let y: Vec<f64> = x.iter().map(|&v| q(v)).collect();
+        let xn: Vec<f64> = (0..50).map(|i| x[0] + i as f64 * (x[11] - x[0]) / 49.0).collect();
+        let out = interp1d_quadratic(&x, &y, &xn).unwrap();
+        for (a, b) in out.iter().zip(&xn) {
+            assert!((a - q(*b)).abs() < 1e-10, "{a} vs {}", q(*b));
+        }
+        // constant fill outside the data range
+        let o = interp1d_quadratic(&x, &y, &[x[0] - 1.0, x[11] + 1.0]).unwrap();
+        assert_eq!(o, vec![y[0], y[11]]);
+    }
+}

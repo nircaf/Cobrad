@@ -345,8 +345,11 @@ fn check_qc(args: &[String]) -> Result<Value> {
         }
     }
     for (i, c) in q.channels.iter().enumerate() {
-        cs.add("std_robust_z", rel(c.std_robust_z, f(&refj["std_z"][i])));
-        cs.add("ptp_robust_z", rel(c.ptp_robust_z, f(&refj["ptp_z"][i])));
+        // absolute differences: after clean_mne_raw's per-channel standardisation every EEG std is
+        // 1e-5 up to rounding, so the std MAD is ~0 (+1e-12) and the z-scores are rounding noise
+        // of order 1e-9 around 0 in both implementations
+        cs.add("std_robust_z (abs diff)", (c.std_robust_z - f(&refj["std_z"][i])).abs());
+        cs.add("ptp_robust_z (abs diff)", (c.ptp_robust_z - f(&refj["ptp_z"][i])).abs());
         cs.add("ar_threshold_v", rel(c.ar_threshold_v, f(&refj["ar"]["threshes"][&c.name])));
     }
     let fb_py = strset(&refj["fixbad_bads"]);
