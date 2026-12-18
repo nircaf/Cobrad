@@ -53,11 +53,13 @@ pub struct CleanOptions {
     pub ransac_seed: u32,
     /// Keep copies of intermediate signals in the report (for validation).
     pub keep_intermediates: bool,
+    /// Keep only the AutoReject input (`ar_in`, needed by the per-epoch QC table).
+    pub keep_ar_input: bool,
 }
 
 impl Default for CleanOptions {
     fn default() -> Self {
-        CleanOptions { ransac_seed: 0, keep_intermediates: false }
+        CleanOptions { ransac_seed: 0, keep_intermediates: false, keep_ar_input: false }
     }
 }
 
@@ -275,7 +277,7 @@ pub fn clean_mne_raw_with(mut raw: Raw, filename: &str, opts: &CleanOptions, rep
     // raw.interpolate_bads() (not caught)
     let pos_eeg = set_montage(&names, &vec![true; names.len()], Some(&pos), false)?;
     interp::interpolate_bads_raw(&mut data, &names, &vec![true; names.len()], &eeg_bads, &pos_eeg)?;
-    if opts.keep_intermediates {
+    if opts.keep_intermediates || opts.keep_ar_input {
         rep.ar_in = data.clone();
     }
 

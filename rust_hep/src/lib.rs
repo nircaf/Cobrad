@@ -12,6 +12,7 @@ pub mod npy;
 pub mod output;
 pub mod pipeline;
 pub mod raw;
+pub mod research;
 pub mod stages;
 pub mod tracker;
 pub mod yasa;

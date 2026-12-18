@@ -86,7 +86,8 @@ pub fn clean(raw: Raw, filename: &str) -> Result<Option<Raw>> {
 /// `clean` that also returns the cleaning report (bad channels, PREP, AutoReject) for the QC tables.
 pub fn clean_with_report(raw: Raw, filename: &str) -> (Result<Option<Raw>>, crate::clean::CleanReport) {
     let mut rep = crate::clean::CleanReport::default();
-    let r = crate::clean::clean_mne_raw_with(raw, filename, &crate::clean::CleanOptions::default(), &mut rep);
+    let opts = crate::clean::CleanOptions { keep_ar_input: true, ..Default::default() };
+    let r = crate::clean::clean_mne_raw_with(raw, filename, &opts, &mut rep);
     (r, rep)
 }
 

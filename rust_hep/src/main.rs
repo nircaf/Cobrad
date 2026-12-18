@@ -54,6 +54,9 @@ enum Cmd {
         /// Stop after cleaning (no HEP).
         #[arg(long)]
         skip_hep: bool,
+        /// Do not write the research feature tables (features/ and research_table).
+        #[arg(long)]
+        skip_features: bool,
         /// Do not regenerate dashboard.html after every patient.
         #[arg(long)]
         no_dashboard: bool,
@@ -85,6 +88,7 @@ fn main() -> Result<()> {
             jobs,
             rename_upper,
             skip_hep,
+            skip_features,
             no_dashboard,
             quiet,
         } => {
@@ -112,6 +116,7 @@ fn main() -> Result<()> {
                     jobs: jobs.max(1),
                     rename_upper,
                     skip_hep,
+                    features: !skip_features,
                     quiet,
                     dashboard: !no_dashboard,
                 };
