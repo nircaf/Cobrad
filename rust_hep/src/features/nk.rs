@@ -16,8 +16,8 @@
 //! accumulation for `axis=0` reductions of 2-D arrays (`standardize`) and for pandas' row means.
 
 use crate::dsp::numeric::{np_mean, np_sum};
-use crate::dsp::scipy_signal::{local_maxima, peak_prominences, lfilter_zi};
-use crate::hep::npops::{cdiv, cmul_arr, filtfilt_fir, np_poly};
+use crate::dsp::scipy_signal::{lfilter, lfilter_zi, local_maxima, peak_prominences};
+use crate::hep::npops::{cdiv, cmul_arr, csqrt, filtfilt_fir, np_poly};
 use anyhow::{bail, Result};
 use rustfft::num_complex::Complex64 as C64;
 
@@ -178,6 +178,153 @@ fn zpk2sos_real_zeros(z: Vec<f64>, p: Vec<C64>, k: f64) -> Vec<[f64; 6]> {
     sos
 }
 
+/// Same as `hep::npops::butter_exact` but with Python's float `**` (C `pow`) for `wo**2` and
+/// `bw**degree` / `wo**degree` (`powi` rounds differently for degree > 2).
+/// `scipy.signal.butter(N, Wn, btype)` (digital, 'ba'), following scipy's buttap -> lp2bp_zpk /
+/// lp2lp_zpk / lp2hp_zpk -> bilinear_zpk -> zpk2tf with numpy's complex arithmetic.
+pub fn butter_ba(order: usize, wn: &[f64], btype: &str) -> (Vec<f64>, Vec<f64>) {
+    let pi = std::f64::consts::PI;
+    let n = order as f64;
+    // buttap: p = -exp(1j*pi*m/(2N)), m = arange(-N+1, N, 2)
+    let p: Vec<C64> = (0..order)
+        .map(|i| {
+            let m = -(order as f64) + 1.0 + 2.0 * i as f64;
+            let num = cmul_arr(C64::new(0.0, pi), C64::new(m, 0.0));
+            let arg = cdiv(num, C64::new(2.0 * n, 0.0));
+            let e = arg.exp();
+            -e
+        })
+        .collect();
+    let fs = 2.0f64;
+    let warped: Vec<f64> = wn.iter().map(|&w| 2.0 * fs * (pi * w / fs).tan()).collect();
+    let k = 1.0f64;
+    let (z2, p2, k2): (Vec<C64>, Vec<C64>, f64) = match btype {
+        "band" | "bandpass" => {
+            let bw = warped[1] - warped[0];
+            let wo = (warped[0] * warped[1]).sqrt();
+            let degree = p.len();
+            let p_lp: Vec<C64> = p.iter().map(|&v| cdiv(cmul_arr(v, C64::new(bw, 0.0)), C64::new(2.0, 0.0))).collect();
+            let wo2 = wo.powf(2.0);
+            let mut p_bp = Vec::with_capacity(2 * degree);
+            for &v in &p_lp {
+                let sq = cmul_arr(v, v);
+                p_bp.push(v + csqrt(C64::new(sq.re - wo2, sq.im)));
+            }
+            for &v in &p_lp {
+                let sq = cmul_arr(v, v);
+                p_bp.push(v - csqrt(C64::new(sq.re - wo2, sq.im)));
+            }
+            (vec![C64::new(0.0, 0.0); degree], p_bp, k * bw.powf(degree as f64))
+        }
+        "low" | "lowpass" => {
+            let wo = warped[0];
+            let degree = p.len();
+            let p_lp: Vec<C64> = p.iter().map(|&v| cmul_arr(C64::new(wo, 0.0), v)).collect();
+            (vec![], p_lp, k * wo.powf(degree as f64))
+        }
+        _ => panic!("unsupported btype {btype}"),
+    };
+    // bilinear_zpk
+    let fs2 = 2.0 * fs;
+    let f2 = C64::new(fs2, 0.0);
+    let degree = p2.len() - z2.len();
+    let mut z_z: Vec<C64> = z2.iter().map(|&v| cdiv(f2 + v, f2 - v)).collect();
+    let p_z: Vec<C64> = p2.iter().map(|&v| cdiv(f2 + v, f2 - v)).collect();
+    z_z.extend(std::iter::repeat(C64::new(-1.0, 0.0)).take(degree));
+    let num = z2.iter().fold(C64::new(1.0, 0.0), |acc, &v| cmul_plain(acc, f2 - v));
+    let den = p2.iter().fold(C64::new(1.0, 0.0), |acc, &v| cmul_plain(acc, f2 - v));
+    let k_z = k2 * cdiv(num, den).re;
+    let b: Vec<f64> = np_poly(&z_z).iter().map(|c| k_z * c.re).collect();
+    let a: Vec<f64> = np_poly(&p_z).iter().map(|c| c.re).collect();
+    (b, a)
+}
+
+
+// ----------------------------------------------------------------------------- lfilter_zi / filtfilt
+
+type Dgesv64 = unsafe extern "C" fn(*const i64, *const i64, *mut f64, *const i64, *mut i64, *mut f64, *const i64, *mut i64);
+
+/// numpy's own LAPACK `dgesv` (the `scipy_dgesv_64_` of the OpenBLAS bundled with numpy), loaded at
+/// runtime from `COBRAD_NUMPY_OPENBLAS` (same variable as `clean::blas`). `np.linalg.solve` of the
+/// ill-conditioned `lfilter_zi` system of a 0.5 Hz band-pass only matches numpy bit-for-bit with it.
+static NP_DGESV: once_cell::sync::Lazy<Option<(libloading::Library, Dgesv64)>> = once_cell::sync::Lazy::new(|| {
+    let p = std::env::var_os("COBRAD_NUMPY_OPENBLAS")?;
+    unsafe {
+        let lib = libloading::Library::new(p).ok()?;
+        let f: libloading::Symbol<Dgesv64> = lib.get(b"scipy_dgesv_64_\0").ok()?;
+        let f = *f;
+        Some((lib, f))
+    }
+});
+
+/// Whether `lfilter_zi` uses numpy's LAPACK (bit-exact) or the pure-Rust LU solve.
+pub fn exact_lapack_available() -> bool {
+    NP_DGESV.is_some()
+}
+
+/// `scipy.signal.lfilter_zi(b, a)` (`np.linalg.solve(I - companion(a).T, b[1:] - a[1:] * b[0])`).
+pub fn lfilter_zi_np(b: &[f64], a: &[f64]) -> Vec<f64> {
+    let Some((_, dgesv)) = NP_DGESV.as_ref() else {
+        return lfilter_zi(b, a);
+    };
+    let mut a: Vec<f64> = a.to_vec();
+    while a.len() > 1 && a[0] == 0.0 {
+        a.remove(0);
+    }
+    let mut b = b.to_vec();
+    if a[0] != 1.0 {
+        let a0 = a[0];
+        b.iter_mut().for_each(|v| *v /= a0);
+        a.iter_mut().for_each(|v| *v /= a0);
+    }
+    let n = a.len().max(b.len());
+    a.resize(n, 0.0);
+    b.resize(n, 0.0);
+    let m = n - 1;
+    if m == 0 {
+        return vec![];
+    }
+    // column-major I - companion(a).T: (C.T)[i][j] = C[j][i]; C[0][k] = -a[k+1] / a[0]; C[k][k-1] = 1
+    let mut mat = vec![0.0f64; m * m];
+    for i in 0..m {
+        for j in 0..m {
+            let c_ji = if j == 0 { -a[i + 1] / a[0] } else if i + 1 == j { 1.0 } else { 0.0 };
+            mat[j * m + i] = (if i == j { 1.0 } else { 0.0 }) - c_ji;
+        }
+    }
+    let mut rhs: Vec<f64> = (0..m).map(|i| b[i + 1] - a[i + 1] * b[0]).collect();
+    let (nn, nrhs, lda) = (m as i64, 1i64, m as i64);
+    let mut ipiv = vec![0i64; m];
+    let mut info = 0i64;
+    unsafe { dgesv(&nn, &nrhs, mat.as_mut_ptr(), &lda, ipiv.as_mut_ptr(), rhs.as_mut_ptr(), &lda, &mut info) };
+    rhs
+}
+
+/// `scipy.signal.filtfilt(b, a, x)` (padtype='odd', method='pad') with [`lfilter_zi_np`].
+pub fn filtfilt_ba(b: &[f64], a: &[f64], x: &[f64]) -> Result<Vec<f64>> {
+    let padlen = 3 * b.len().max(a.len());
+    let n = x.len();
+    if n <= padlen {
+        bail!("The length of the input vector x must be greater than padlen, which is {padlen}.");
+    }
+    let mut ext = Vec::with_capacity(n + 2 * padlen);
+    for i in (1..=padlen).rev() {
+        ext.push(2.0 * x[0] - x[i]);
+    }
+    ext.extend_from_slice(x);
+    for i in 0..padlen {
+        ext.push(2.0 * x[n - 1] - x[n - 2 - i]);
+    }
+    let zi = lfilter_zi_np(b, a);
+    let z0: Vec<f64> = zi.iter().map(|&v| v * ext[0]).collect();
+    let (y, _) = lfilter(b, a, &ext, Some(&z0));
+    let y0 = *y.last().unwrap();
+    let yr: Vec<f64> = y.iter().rev().copied().collect();
+    let z1: Vec<f64> = zi.iter().map(|&v| v * y0).collect();
+    let (y2, _) = lfilter(b, a, &yr, Some(&z1));
+    Ok(y2.iter().rev().skip(padlen).take(n).copied().collect())
+}
+
 /// `scipy.signal.sosfilt(sos, x, zi=zi)` (returns y; zi updated in place).
 pub fn sosfilt(sos: &[[f64; 6]], x: &[f64], zi: &mut [[f64; 2]]) -> Vec<f64> {
     let mut y = Vec::with_capacity(x.len());
@@ -201,7 +348,7 @@ pub fn sosfilt_zi(sos: &[[f64; 6]]) -> Vec<[f64; 2]> {
     for c in sos {
         let b = &c[..3];
         let a = &c[3..];
-        let zi = lfilter_zi(b, a);
+        let zi = lfilter_zi_np(b, a);
         out.push([scale * zi[0], scale * zi[1]]);
         scale *= ((b[0] + b[1]) + b[2]) / ((a[0] + a[1]) + a[2]);
     }

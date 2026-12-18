@@ -258,8 +258,8 @@ def main():
         col_orders[b] = list(df.columns)
         if len(df.columns) == 0:
             continue
-        np.save(os.path.join(a.out, f"avg_{b}.npy"), df[FIXED_COLS].to_numpy(dtype=float))
-    json.dump({"pid": a.pid, "variant": a.variant, "pkls": a.pkls, "files": meta_files, "python_s": py_s,
+        np.save(os.path.join(a.out, f"avg_{b}.npy"), np.ascontiguousarray(df[FIXED_COLS].to_numpy(dtype=float)))
+    json.dump({"pid": a.pid, "variant": a.variant, "step_sec": a.step_sec, "pkls": a.pkls, "files": meta_files, "python_s": py_s,
                "error": err, "column_order_list_set": col_orders, "pythonhashseed": os.environ.get("PYTHONHASHSEED")},
               open(os.path.join(a.out, "reference.json"), "w"), indent=1)
     print(json.dumps({"out": a.out, "python_s": round(py_s, 2), "error": err,

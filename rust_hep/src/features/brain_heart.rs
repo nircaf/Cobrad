@@ -37,8 +37,7 @@ use super::network::network_features_multi;
 use super::nk;
 use crate::channels::CONFIG;
 use crate::dsp::numeric::{interp, np_std};
-use crate::hep::ecg::filtfilt_checked;
-use crate::hep::npops::{butter_exact, nanmean};
+use crate::hep::npops::nanmean;
 use crate::raw::Raw;
 use anyhow::{bail, Result};
 use rayon::prelude::*;
@@ -137,8 +136,8 @@ pub fn clean_ecg_signal(x: &[f64], sfreq: i64) -> Result<Vec<f64>> {
     if wn.iter().any(|&w| !(w > 0.0 && w < 1.0)) {
         bail!("Digital filter critical frequencies must be 0 < Wn < 1");
     }
-    let (b, a) = butter_exact(4, &wn, "bandpass");
-    filtfilt_checked(&b, &a, x)
+    let (b, a) = nk::butter_ba(4, &wn, "bandpass");
+    nk::filtfilt_ba(&b, &a, x)
 }
 
 /// `filter_by_ecg_quality(ecg_clean, data_all, ecg_quality, threshold=0.5)[0]`
@@ -388,4 +387,40 @@ pub fn write_results(
         paths.push(p);
     }
     Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_layout() {
+        let p = results_path(Path::new("parquets_HEP"), "EDF", "light_sleep", "0345-010", "alpha");
+        assert_eq!(p, PathBuf::from("parquets_HEP/EDF_light_sleep/0345-010_light_sleep_results_alpha.parquet"));
+        let dir = std::env::temp_dir().join(format!("bh_writer_test_{}", std::process::id()));
+        let mut tables = BTreeMap::new();
+        tables.insert(
+            "alpha".to_string(),
+            BandTable { rows: vec![[0.5, 0.25, -0.1, 0.3, 0.02, 0.05], [0.4, 0.2, 0.0, 0.1, 0.01, 0.04]], window_start_s: vec![0.0, 5.0] },
+        );
+        let paths = write_results(&dir, "EDF", "light_sleep", "P1", &tables).unwrap();
+        assert_eq!(paths.len(), 5);
+        let f = std::fs::File::open(dir.join("EDF_light_sleep/P1_light_sleep_results_alpha.parquet")).unwrap();
+        let r = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(f).unwrap().build().unwrap();
+        let batches: Vec<_> = r.map(|b| b.unwrap()).collect();
+        assert_eq!(batches[0].num_rows(), 2);
+        let names: Vec<String> = batches[0].schema().fields().iter().map(|f| f.name().clone()).collect();
+        assert_eq!(names, ["Efficiency", "Clustering", "Modularity", "Assortativity", "Vagal_SD1", "Sympathetic_SD2", "window_start_s"]);
+        assert!(dir.join("EDF_light_sleep/P1_light_sleep_results_gamma.parquet").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn nan_helpers() {
+        let v = ensure_finite_1d(&[f64::NAN, 1.0, f64::INFINITY, 3.0, f64::NAN]);
+        assert_eq!(v, vec![1.0, 1.0, 2.0, 3.0, 3.0]);
+        assert_eq!(interpolate_nans_1d(&[f64::NAN, f64::NAN]), vec![0.0, 0.0]);
+        assert!(filter_by_ecg_quality(&[1.0, 2.0], &[0.1, 0.2], 0.5).is_err());
+        assert_eq!(filter_by_ecg_quality(&[1.0, 5.0, 3.0], &[1.0, 0.2, 1.0], 0.5).unwrap(), vec![1.0, 2.0, 3.0]);
+    }
 }

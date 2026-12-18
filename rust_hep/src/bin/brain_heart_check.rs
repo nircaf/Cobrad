@@ -143,11 +143,17 @@ fn check_bh(refdir: &Path, segs: &[PathBuf], pid: &str) -> bool {
     let raws: Vec<_> = segs.iter().map(|p| read_segment(p).unwrap().0).collect();
     let t0 = Instant::now();
     let mut dbg: Vec<BhDebug> = Vec::new();
-    let res = brain_heart::compute_brain_heart_coupling_debug(&raws, pid, 5.0, Some(&mut dbg));
+    let step = meta["step_sec"].as_f64().unwrap_or(5.0);
+    let res = brain_heart::compute_brain_heart_coupling_debug(&raws, pid, step, Some(&mut dbg));
     let rust_s = t0.elapsed().as_secs_f64();
     let mut all_ok = true;
     let mut files = Vec::new();
     for (fi, fm) in meta["files"].as_array().unwrap().iter().enumerate() {
+        if fi >= dbg.len() {
+            all_ok = false;
+            files.push(json!({"missing_rust_file": fi}));
+            continue;
+        }
         let d = &dbg[fi];
         let pre = refdir.join(format!("f{fi}_"));
         let p = |s: &str| PathBuf::from(format!("{}{}", pre.display(), s));
@@ -251,7 +257,7 @@ fn check_bh(refdir: &Path, segs: &[PathBuf], pid: &str) -> bool {
     }
     println!(
         "{}",
-        json!({"mode": "bh", "pid": pid, "files": files, "tables": tables, "python_s": meta["python_s"],
+        json!({"mode": "bh", "pid": pid, "exact_lapack": cobrad_hep::features::nk::exact_lapack_available(), "files": files, "tables": tables, "python_s": meta["python_s"],
                "rust_s": rust_s, "all_ok": all_ok})
     );
     all_ok
